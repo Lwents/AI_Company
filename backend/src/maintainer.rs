@@ -38,9 +38,55 @@ fn session_file(store: &S) -> PathBuf {
     store.data_dir.join("maintainer.json")
 }
 
+fn claude_home() -> Option<PathBuf> {
+    std::env::var("AICO_CLAUDE_HOME")
+        .or_else(|_| std::env::var("HOME"))
+        .ok()
+        .map(|s| PathBuf::from(s.trim()))
+        .filter(|p| !p.as_os_str().is_empty())
+}
+
+fn jsonl_has_broken_line(path: &Path) -> bool {
+    let Ok(file) = std::fs::File::open(path) else { return false };
+    let mut reader = std::io::BufReader::new(file);
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match std::io::BufRead::read_line(&mut reader, &mut line) {
+            Ok(0) => return false,
+            Ok(_) => {
+                let t = line.trim();
+                if !t.is_empty() && serde_json::from_str::<Value>(t).is_err() {
+                    return true;
+                }
+            }
+            Err(_) => return true,
+        }
+    }
+}
+
+fn session_corrupted(sid: &str) -> bool {
+    let Some(home) = claude_home() else { return false };
+    let projects = home.join(".claude").join("projects");
+    let Ok(entries) = std::fs::read_dir(projects) else { return false };
+    let target = format!("{sid}.jsonl");
+    for entry in entries.flatten() {
+        let p = entry.path().join(&target);
+        if p.is_file() {
+            return jsonl_has_broken_line(&p);
+        }
+    }
+    false
+}
+
 fn load_session(store: &S) -> Option<String> {
     let v: Value = serde_json::from_str(&std::fs::read_to_string(session_file(store)).ok()?).ok()?;
-    v.get("session").and_then(Value::as_str).map(str::to_string).filter(|s| !s.is_empty())
+    let sid = v.get("session").and_then(Value::as_str).map(str::to_string).filter(|s| !s.is_empty())?;
+    if session_corrupted(&sid) {
+        save_session(store, None);
+        return None;
+    }
+    Some(sid)
 }
 
 fn save_session(store: &S, id: Option<&str>) {
@@ -423,5 +469,11 @@ b");
         assert!(rules(Path::new("/opt/src")).contains("git push origin main"));
         assert_eq!(model_name("ag/gemini-4-neon-xhigh(medium)"), "Gemini 4 Neon xhigh (medium)");
         assert_eq!(model_name("oc/deepseek-v4.1-flash-free"), "DeepSeek v4.1 flash");
+        let tmp = std::env::temp_dir().join(format!("aico-jsonl-test-{}.jsonl", std::process::id()));
+        std::fs::write(&tmp, "{\"ok\":1}\n{\"ok\":2}\n").unwrap();
+        assert!(!jsonl_has_broken_line(&tmp));
+        std::fs::write(&tmp, "{\"ok\":1}\n{\"broken\"\n").unwrap();
+        assert!(jsonl_has_broken_line(&tmp));
+        let _ = std::fs::remove_file(&tmp);
     }
 }
