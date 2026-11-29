@@ -486,9 +486,10 @@ async fn run(store: &S, emp: &Employee, pid: Option<&str>, dir: &Path, text: &st
         say(&format!("⚠️ Claude CLI báo lỗi: {}\n{footer}", short(if final_text.is_empty() { r.get("subtype").and_then(Value::as_str).unwrap_or("") } else { &final_text }, 1500)));
     } else if !final_text.is_empty() && final_text != last_text {
         say(&format!("{final_text}\n\n{footer}"));
-    } else {
+    } else if last_text.is_empty() {
         say(&format!("✅ Xong. {footer}"));
     }
+    // Otherwise the answer is already in the chat: no extra "done" message after it.
     Ok(())
 }
 
