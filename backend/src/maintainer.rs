@@ -11,6 +11,72 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio_util::sync::CancellationToken;
 
+/// The maintainer drives OpenAI's Codex CLI instead of the Claude CLI (`AICO_MAINTAINER_CLI=codex`):
+/// ~170 MB of RAM instead of ~400, talking to 9router's Responses API.
+pub fn uses_codex() -> bool {
+    std::env::var("AICO_MAINTAINER_CLI").is_ok_and(|v| v.trim().eq_ignore_ascii_case("codex"))
+}
+
+fn codex_env_var(k: &str) -> Option<String> {
+    std::env::var(k).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+pub fn codex_bin() -> String {
+    codex_env_var("AICO_CODEX_BIN").unwrap_or_else(|| "codex".into())
+}
+
+pub fn codex_model() -> String {
+    codex_env_var("AICO_CODEX_MODEL").unwrap_or_else(|| "ag/gemini-4-neon-medium".into())
+}
+
+fn codex_home() -> PathBuf {
+    if let Some(h) = codex_env_var("AICO_CODEX_HOME") {
+        return PathBuf::from(h);
+    }
+    claude_home().unwrap_or_else(std::env::temp_dir).join(".codex")
+}
+
+/// Has the terminal an earlier Codex conversation to pick back up?
+pub fn codex_has_history() -> bool {
+    std::fs::read_dir(codex_home().join("sessions")).is_ok_and(|mut d| d.next().is_some())
+}
+
+/// Writes Codex's config (the company's 9router as provider, no approvals: it works unattended in the source
+/// folder) and the maintainer's rules as global AGENTS.md, then returns the environment to run it with.
+/// The provider key reaches Codex only: its shell commands get the core environment without it.
+pub fn codex_setup(dir: &Path, name: &str) -> Vec<(String, String)> {
+    let home = codex_home();
+    let _ = std::fs::create_dir_all(&home);
+    let base = codex_env_var("AICO_CODEX_BASE_URL").unwrap_or_else(|| "http://127.0.0.1:20128/v1".into());
+    let config = format!(
+        "model = \"{model}\"\nmodel_provider = \"company\"\napproval_policy = \"never\"\nsandbox_mode = \"danger-full-access\"\n\n[model_providers.company]\nname = \"9router\"\nbase_url = \"{base}\"\nenv_key = \"AICO_CODEX_KEY\"\nwire_api = \"responses\"\n\n[shell_environment_policy]\ninherit = \"core\"\nexclude = [\"AICO_CODEX_KEY\", \"*KEY*\", \"*TOKEN*\", \"*SECRET*\"]\n",
+        model = codex_model()
+    );
+    let _ = std::fs::write(home.join("config.toml"), config);
+    let _ = std::fs::write(home.join("AGENTS.md"), rules(dir));
+    let key = codex_env_var("AICO_CLAUDE_KEY").or_else(|| codex_env_var("CUSTOM_API_KEY")).unwrap_or_default();
+    let who = format!("{name} (Bảo trì AI Company)");
+    let mut env = vec![
+        ("CODEX_HOME".to_string(), home.display().to_string()),
+        ("AICO_CODEX_KEY".to_string(), key),
+        ("LANG".to_string(), "C.UTF-8".to_string()),
+        ("GIT_AUTHOR_NAME".to_string(), who.clone()),
+        ("GIT_COMMITTER_NAME".to_string(), who),
+        ("GIT_AUTHOR_EMAIL".to_string(), "maintainer@ai-company.local".to_string()),
+        ("GIT_COMMITTER_EMAIL".to_string(), "maintainer@ai-company.local".to_string()),
+    ];
+    for k in ["PATH", "HOME", "USER", "SYSTEMROOT", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA"] {
+        if let Ok(v) = std::env::var(k) {
+            env.push((k.to_string(), v));
+        }
+    }
+    if let Some(h) = codex_env_var("AICO_CLAUDE_HOME") {
+        env.retain(|(k, _)| k != "HOME");
+        env.push(("HOME".into(), h));
+    }
+    env
+}
+
 /// One request may take long (reading, building, fixing), but never forever.
 const MAX_RUN: Duration = Duration::from_secs(60 * 60);
 
@@ -82,7 +148,7 @@ fn session_corrupted(sid: &str) -> bool {
 fn load_session(store: &S) -> Option<String> {
     let v: Value = serde_json::from_str(&std::fs::read_to_string(session_file(store)).ok()?).ok()?;
     let sid = v.get("session").and_then(Value::as_str).map(str::to_string).filter(|s| !s.is_empty())?;
-    if session_corrupted(&sid) {
+    if !uses_codex() && session_corrupted(&sid) {
         save_session(store, None);
         return None;
     }
@@ -212,7 +278,7 @@ pub async fn info(store: &S) -> Value {
     let version = match VERSION.get() {
         Some(v) => v.clone(),
         None => {
-            let bin = std::env::var("AICO_CLAUDE_BIN").unwrap_or_else(|_| "claude".into());
+            let bin = if uses_codex() { codex_bin() } else { std::env::var("AICO_CLAUDE_BIN").unwrap_or_else(|_| "claude".into()) };
             let mut c = tokio::process::Command::new(bin);
             c.arg("--version").env("DISABLE_AUTOUPDATER", "1").stdin(Stdio::null()).kill_on_drop(true);
             #[cfg(windows)]
@@ -221,7 +287,7 @@ pub async fn info(store: &S) -> Value {
                 .await
                 .ok()
                 .and_then(Result::ok)
-                .map(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().next().unwrap_or("").to_string())
+                .map(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().last().unwrap_or("").to_string())
                 .unwrap_or_default();
             if !v.is_empty() {
                 let _ = VERSION.set(v.clone());
@@ -232,7 +298,8 @@ pub async fn info(store: &S) -> Value {
     json!({
         "dir": src_dir(store).map(|d| d.display().to_string()).unwrap_or_default(),
         "version": version,
-        "model": std::env::var("AICO_CLAUDE_MODEL").unwrap_or_default(),
+        "model": if uses_codex() { codex_model() } else { std::env::var("AICO_CLAUDE_MODEL").unwrap_or_default() },
+        "cli": if uses_codex() { "Codex CLI" } else { "Claude CLI" },
         "busy": current().lock().unwrap().is_some() || busy_elsewhere(store),
         // On the server the CLI session lives in the rescue service (survives deploys / crashes of this app).
         "ptyPath": std::env::var("AICO_PTY_PATH").ok().filter(|p| p.starts_with('/')).unwrap_or_else(|| "/api/maintainer/pty".into()),
@@ -378,6 +445,9 @@ async fn run(store: &S, emp: &Employee, pid: Option<&str>, dir: &Path, text: &st
         say(&format!("ℹ️ Lần trước em bị ngắt giữa chừng do máy chủ khởi động lại (đang làm: «{}»). Em làm yêu cầu mới này; việc cũ cần làm tiếp thì anh/chị nhắn lại nhé.", short(old, 120)));
     }
     let _ = std::fs::write(&marker, text);
+    if uses_codex() {
+        return run_codex(store, emp, pid, dir, &prompt(text, interrupted.as_deref()), session.as_deref(), &marker).await;
+    }
     let mut child = command(dir, &prompt(text, interrupted.as_deref()), session.as_deref(), emp).spawn().map_err(|e| {
         let _ = std::fs::remove_file(&marker);
         format!("Không chạy được Claude CLI: {e}")
@@ -490,6 +560,143 @@ async fn run(store: &S, emp: &Employee, pid: Option<&str>, dir: &Path, text: &st
         say(&format!("✅ Xong. {footer}"));
     }
     // Otherwise the answer is already in the chat: no extra "done" message after it.
+    Ok(())
+}
+
+/// One chat request through Codex CLI (`codex exec --json`, resuming the maintainer's session).
+async fn run_codex(store: &S, emp: &Employee, pid: Option<&str>, dir: &Path, text: &str, session: Option<&str>, marker: &Path) -> Result<(), String> {
+    let say = |t: &str| {
+        store.post_message(pid, &emp.id, "chairman", t.to_string(), "chat");
+    };
+    let mut cmd = tokio::process::Command::new(codex_bin());
+    cmd.arg("exec");
+    if let Some(s) = session {
+        cmd.args(["resume", s]);
+    }
+    cmd.args(["--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "-"]);
+    cmd.current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    cmd.env_clear();
+    for (k, v) in codex_setup(dir, &emp.name) {
+        cmd.env(k, v);
+    }
+    #[cfg(unix)]
+    cmd.process_group(0);
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
+    let mut child = cmd.spawn().map_err(|e| {
+        let _ = std::fs::remove_file(marker);
+        format!("Không chạy được Codex CLI: {e}")
+    })?;
+    if let Some(mut stdin) = child.stdin.take() {
+        use tokio::io::AsyncWriteExt;
+        let _ = stdin.write_all(text.as_bytes()).await;
+        let _ = stdin.shutdown().await;
+    }
+    let busy = store.data_dir.join("maintainer.busy");
+    let _ = std::fs::write(&busy, child.id().unwrap_or(0).to_string());
+    let stop = CancellationToken::new();
+    *current().lock().unwrap() = Some(stop.clone());
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut stderr = child.stderr.take().unwrap();
+    let err_task = tokio::spawn(async move {
+        let mut s = String::new();
+        let _ = stderr.read_to_string(&mut s).await;
+        s
+    });
+    let started = std::time::Instant::now();
+    let deadline = tokio::time::sleep(MAX_RUN);
+    tokio::pin!(deadline);
+    let mut stopped = None;
+    let mut said_any = false;
+    let mut failure: Option<String> = None;
+    loop {
+        let line = tokio::select! {
+            l = lines.next_line() => l,
+            _ = stop.cancelled() => { stopped = Some("Chủ tịch bảo dừng"); break; }
+            _ = &mut deadline => { stopped = Some("quá 60 phút"); break; }
+        };
+        let Ok(Some(line)) = line else { break };
+        let Ok(ev) = serde_json::from_str::<Value>(&line) else { continue };
+        let item = ev.get("item").cloned().unwrap_or(Value::Null);
+        let g = |k: &str| item.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        match (ev.get("type").and_then(Value::as_str).unwrap_or(""), item.get("type").and_then(Value::as_str).unwrap_or("")) {
+            ("thread.started", _) => {
+                if let Some(id) = ev.get("thread_id").and_then(Value::as_str) {
+                    if session != Some(id) {
+                        save_session(store, Some(id));
+                    }
+                }
+            }
+            ("item.completed", "agent_message") => {
+                let t = g("text").trim().to_string();
+                if !t.is_empty() {
+                    say(&t);
+                    crate::screen::note(store, &emp.id, pid, &t);
+                    said_any = true;
+                }
+            }
+            ("item.started", "command_execution") => {
+                let label = format!("Bash({})", short(&g("command"), 160));
+                store.log_activity(&emp.id, pid, "tool", &label);
+                store.set_runtime(&emp.id, EmpStatus::Working, short(&label, 120), None, None);
+                crate::screen::note(store, &emp.id, pid, &label);
+            }
+            ("item.completed", "command_execution") => {
+                let out = g("aggregated_output");
+                let rows: Vec<&str> = out.lines().filter(|l| !l.trim().is_empty()).collect();
+                let mut shown = rows.iter().take(4).map(|l| short(l, 160)).collect::<Vec<_>>().join("\n");
+                if rows.len() > 4 {
+                    shown.push_str(&format!("\n… +{} dòng", rows.len() - 4));
+                }
+                store.log_activity(&emp.id, pid, "result", if shown.is_empty() { "(không có kết quả)".to_string() } else { shown });
+            }
+            ("item.completed", "file_change") => {
+                for c in item.get("changes").and_then(Value::as_array).cloned().unwrap_or_default() {
+                    let label = format!("Update({})", c.get("path").and_then(Value::as_str).unwrap_or(""));
+                    store.log_activity(&emp.id, pid, "tool", &label);
+                    store.set_runtime(&emp.id, EmpStatus::Working, short(&label, 120), None, None);
+                }
+            }
+            ("item.started", "web_search") => store.log_activity(&emp.id, pid, "tool", format!("WebSearch({})", short(&g("query"), 60))),
+            ("turn.completed", _) => {
+                let u = |k: &str| ev.pointer(&format!("/usage/{k}")).and_then(Value::as_u64).unwrap_or(0);
+                store.add_usage(&emp.id, pid, u("input_tokens"), u("output_tokens") + u("reasoning_output_tokens"));
+            }
+            ("turn.failed", _) | ("error", _) => {
+                failure = ev.pointer("/error/message").or_else(|| ev.get("message")).and_then(Value::as_str).map(str::to_string);
+            }
+            _ => {}
+        }
+    }
+    *current().lock().unwrap() = None;
+    let _ = std::fs::remove_file(&busy);
+    let _ = std::fs::remove_file(marker);
+    if stopped.is_some() {
+        let _ = child.kill().await;
+    }
+    let status = tokio::time::timeout(Duration::from_secs(20), child.wait()).await.ok().and_then(Result::ok);
+    let err = err_task.await.unwrap_or_default();
+    let mins = started.elapsed().as_secs_f64() / 60.0;
+    let footer = format!("⏱ {mins:.1} phút");
+    if let Some(why) = stopped {
+        say(&format!("⏹ Đã dừng ({why}) sau {mins:.1} phút. Phần đã sửa vẫn nằm trong thư mục mã nguồn (chưa push nếu em chưa kịp push)."));
+        return Ok(());
+    }
+    if let Some(f) = failure {
+        // A session Codex cannot open any more: start a fresh one next time.
+        if session.is_some() && (f.contains("not found") || f.contains("No session")) {
+            save_session(store, None);
+        }
+        say(&format!("⚠️ Codex CLI báo lỗi: {}\n{footer}", short(&f, 1500)));
+        return Ok(());
+    }
+    if !status.is_some_and(|s| s.success()) && !said_any {
+        let tail: String = err.lines().rev().take(6).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
+        return Err(format!("Codex CLI dừng giữa chừng{}{}", status.map(|s| format!(" (mã {})", s.code().unwrap_or(-1))).unwrap_or_default(), if tail.is_empty() { String::new() } else { format!(":\n{tail}") }));
+    }
+    if !said_any {
+        say(&format!("✅ Xong. {footer}"));
+    }
     Ok(())
 }
 

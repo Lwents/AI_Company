@@ -41,33 +41,46 @@ fn session(store: &S, cols: u16, rows: u16) -> Result<Arc<Session>, String> {
     }
     let dir = crate::maintainer::src_dir(store).ok_or("Chưa có thư mục mã nguồn AI Company (AICO_SRC_DIR)")?;
     let pair = native_pty_system().openpty(PtySize { rows: rows.max(10), cols: cols.max(40), pixel_width: 0, pixel_height: 0 }).map_err(|e| format!("Không mở được terminal: {e}"))?;
-    let bin = std::env::var("AICO_CLAUDE_BIN").unwrap_or_else(|_| "claude".into());
-    let mut cmd = CommandBuilder::new(bin);
-    cmd.arg("--dangerously-skip-permissions");
-    cmd.arg("--append-system-prompt");
-    cmd.arg(crate::maintainer::rules(&dir));
-    if let Ok(m) = std::env::var("AICO_CLAUDE_MODEL") {
-        cmd.arg("--model");
-        cmd.arg(m);
-    }
-    cmd.cwd(&dir);
     let name = store.with(|s| s.employees.iter().find(|e| e.role == Role::Maintainer).map(|e| e.name.clone())).unwrap_or_else(|| "Bảo trì".into());
-    if std::env::var("AICO_CLAUDE_HOME").is_ok() {
-        // On the server: only what the CLI needs.
+    let mut cmd;
+    if crate::maintainer::uses_codex() {
+        cmd = CommandBuilder::new(crate::maintainer::codex_bin());
+        cmd.arg("--dangerously-bypass-approvals-and-sandbox");
+        if crate::maintainer::codex_has_history() {
+            cmd.args(["resume", "--last"]);
+        }
         cmd.env_clear();
-    }
-    for (k, v) in crate::maintainer::cli_env(&name) {
-        match v {
-            Some(v) => cmd.env(k, v),
-            None => cmd.env_remove(k),
+        for (k, v) in crate::maintainer::codex_setup(&dir, &name) {
+            cmd.env(k, v);
+        }
+    } else {
+        let bin = std::env::var("AICO_CLAUDE_BIN").unwrap_or_else(|_| "claude".into());
+        cmd = CommandBuilder::new(bin);
+        cmd.arg("--dangerously-skip-permissions");
+        cmd.arg("--append-system-prompt");
+        cmd.arg(crate::maintainer::rules(&dir));
+        if let Ok(m) = std::env::var("AICO_CLAUDE_MODEL") {
+            cmd.arg("--model");
+            cmd.arg(m);
+        }
+        if std::env::var("AICO_CLAUDE_HOME").is_ok() {
+            // On the server: only what the CLI needs.
+            cmd.env_clear();
+        }
+        for (k, v) in crate::maintainer::cli_env(&name) {
+            match v {
+                Some(v) => cmd.env(k, v),
+                None => cmd.env_remove(k),
+            }
         }
     }
+    cmd.cwd(&dir);
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     // A real colour terminal, whatever the server was started with (some shells export NO_COLOR=1).
     cmd.env_remove("NO_COLOR");
     cmd.env("FORCE_COLOR", "3");
-    let child = pair.slave.spawn_command(cmd).map_err(|e| format!("Không chạy được Claude CLI: {e}"))?;
+    let child = pair.slave.spawn_command(cmd).map_err(|e| format!("Không chạy được CLI bảo trì: {e}"))?;
     drop(pair.slave);
     let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
     let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
@@ -91,7 +104,7 @@ fn session(store: &S, cols: u16, rows: u16) -> Result<Arc<Session>, String> {
                 }
             }
         }
-        let note = b"\r\n\x1b[2m[Claude CLI \xc4\x91\xc3\xa3 tho\xc3\xa1t \xe2\x80\x94 g\xc3\xb5 Enter \xc4\x91\xe1\xbb\x83 m\xe1\xbb\x9f l\xe1\xba\xa1i]\x1b[0m\r\n".to_vec();
+        let note = "\r\n\x1b[2m[CLI đã thoát — gõ Enter để mở lại]\x1b[0m\r\n".as_bytes().to_vec();
         let _ = s2.tx.send(note);
     });
     *g = Some(s.clone());

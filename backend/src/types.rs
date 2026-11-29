@@ -83,6 +83,10 @@ pub struct Employee {
     pub gender: String,
     #[serde(default = "yes")]
     pub enabled: bool,
+    /// How this person works: "" = automatic (product roles drive their own Claude CLI when it is set up,
+    /// others call the model API), "cli" = always the Claude CLI, "api" = always the API tool loop.
+    #[serde(default)]
+    pub engine: String,
 }
 
 fn yes() -> bool {

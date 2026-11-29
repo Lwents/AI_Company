@@ -96,7 +96,7 @@ Viết mọi nội dung (ghi chú, tài liệu, tin nhắn) bằng tiếng Việ
 /// Repeated at the end: the model follows the most recent instruction more reliably.
 const OPENCODE_TAIL: &str = "(Nhắc lại: mọi câu chữ bạn viết ra, kể cả câu ngắn trước khi gọi công cụ, đều bằng tiếng Việt. Chỉ dùng công cụ trong danh sách.)";
 
-fn system_for(model: &str, system: &str) -> String {
+pub(crate) fn system_for(model: &str, system: &str) -> String {
     if model.starts_with("opencode/") {
         format!("{OPENCODE_NOTE}\n\n{system}\n\n{OPENCODE_TAIL}")
     } else {

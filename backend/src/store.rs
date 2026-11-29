@@ -247,6 +247,7 @@ impl Store {
             extra_prompt: String::new(),
             skill_text: String::new(),
             skill_file: String::new(),
+        engine: String::new(),
             color: config::COLORS[n % config::COLORS.len()].into(),
             gender: String::new(),
             enabled: true,

@@ -226,6 +226,34 @@ def cli_env():
     return env
 
 
+def uses_codex():
+    return os.environ.get("AICO_MAINTAINER_CLI", "").strip().lower() == "codex"
+
+
+def codex_home():
+    return os.environ.get("AICO_CODEX_HOME") or os.path.join(os.environ.get("AICO_CLAUDE_HOME", "/home/aico"), ".codex")
+
+
+def codex_env():
+    """Codex CLI through the company's 9router (Responses API); its shell commands never see the key."""
+    home = codex_home()
+    os.makedirs(home, exist_ok=True)
+    base = os.environ.get("AICO_CODEX_BASE_URL", "http://127.0.0.1:20128/v1")
+    model = os.environ.get("AICO_CODEX_MODEL", "ag/gemini-4-neon-medium")
+    with open(os.path.join(home, "config.toml"), "w", encoding="utf-8") as f:
+        f.write(
+            f'model = "{model}"\nmodel_provider = "company"\napproval_policy = "never"\nsandbox_mode = "danger-full-access"\n\n'
+            f'[model_providers.company]\nname = "9router"\nbase_url = "{base}"\nenv_key = "AICO_CODEX_KEY"\nwire_api = "responses"\n\n'
+            '[shell_environment_policy]\ninherit = "core"\nexclude = ["AICO_CODEX_KEY", "*KEY*", "*TOKEN*", "*SECRET*"]\n'
+        )
+    with open(os.path.join(home, "AGENTS.md"), "w", encoding="utf-8") as f:
+        f.write(rules())
+    env = {k: v for k, v in cli_env().items() if not k.startswith("ANTHROPIC_") and not k.startswith("CLAUDE_")}
+    env["CODEX_HOME"] = home
+    env["AICO_CODEX_KEY"] = os.environ.get("AICO_CLAUDE_KEY") or os.environ.get("CUSTOM_API_KEY", "")
+    return env
+
+
 class PtySession:
     """One Claude CLI for everybody; browsers attach and detach, the CLI keeps running."""
 
@@ -264,6 +292,9 @@ class PtySession:
 
     @staticmethod
     def has_history():
+        if uses_codex():
+            d = os.path.join(codex_home(), "sessions")
+            return os.path.isdir(d) and bool(os.listdir(d))
         home = os.environ.get("AICO_CLAUDE_HOME", "/home/aico")
         return bool(glob.glob(os.path.join(home, ".claude", "projects", SRC.replace("/", "-"), "*.jsonl")))
 
@@ -276,18 +307,25 @@ class PtySession:
                 return
             master, slave = os.openpty()
             self._size(master, cols, rows)
-            args = [os.environ.get("AICO_CLAUDE_BIN", "claude"), "--dangerously-skip-permissions", "--append-system-prompt", rules()]
             resumed = self.has_history()
-            if resumed:
-                args.append("--continue")  # pick the last conversation back up
-            if os.environ.get("AICO_CLAUDE_MODEL"):
-                args += ["--model", os.environ["AICO_CLAUDE_MODEL"]]
+            if uses_codex():
+                args = [os.environ.get("AICO_CODEX_BIN", "codex"), "--dangerously-bypass-approvals-and-sandbox"]
+                if resumed:
+                    args += ["resume", "--last"]  # pick the last conversation back up
+                env = codex_env()
+            else:
+                args = [os.environ.get("AICO_CLAUDE_BIN", "claude"), "--dangerously-skip-permissions", "--append-system-prompt", rules()]
+                if resumed:
+                    args.append("--continue")  # pick the last conversation back up
+                if os.environ.get("AICO_CLAUDE_MODEL"):
+                    args += ["--model", os.environ["AICO_CLAUDE_MODEL"]]
+                env = cli_env()
 
             def controlling_tty():
                 os.setsid()
                 fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 
-            self.proc = subprocess.Popen(args, cwd=SRC, env=cli_env(), stdin=slave, stdout=slave, stderr=slave, preexec_fn=controlling_tty, close_fds=True)
+            self.proc = subprocess.Popen(args, cwd=SRC, env=env, stdin=slave, stdout=slave, stderr=slave, preexec_fn=controlling_tty, close_fds=True)
             os.close(slave)
             self.master = master
             self.backlog = bytearray()

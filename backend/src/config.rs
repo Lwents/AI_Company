@@ -190,6 +190,7 @@ fn emp(id: &str, name: &str, role: Role, model: &str, color: usize, effort: &str
         extra_prompt: String::new(),
         skill_text: String::new(),
         skill_file: String::new(),
+        engine: String::new(),
         color: COLORS[color % COLORS.len()].into(),
         gender: String::new(),
         enabled: true,

@@ -173,6 +173,11 @@ pub async fn guard(req: Request, next: Next) -> Response {
     if is_public(&path) {
         return next.run(req).await;
     }
+    // The employees' Claude CLI calls the company tools straight on 127.0.0.1 (never through nginx);
+    // each running job has its own secret token in the path.
+    if (path.starts_with("/api/cli-mcp/") || path.starts_with("/api/cli-llm/") || path.starts_with("/api/oc-llm/") || path.starts_with("/api/cx-llm/")) && !via_proxy {
+        return next.run(req).await;
+    }
     // The employees' own headless browser opens previews on 127.0.0.1 directly.
     if !via_proxy && req.method() == Method::GET && path.starts_with("/preview/") {
         return next.run(req).await;

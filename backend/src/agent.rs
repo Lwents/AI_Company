@@ -101,7 +101,7 @@ pub(crate) fn project_card(store: &S, p: &Project) -> String {
 }
 
 /// New messages addressed to this employee since their last job.
-fn take_inbox(store: &S, emp_id: &str, project_id: &str) -> Option<String> {
+pub(crate) fn take_inbox(store: &S, emp_id: &str, project_id: &str) -> Option<String> {
     let since = store.inbox_read.lock().unwrap().get(emp_id).copied().unwrap_or(0);
     let msgs: Vec<String> = store.with(|s| {
         s.messages
@@ -213,7 +213,7 @@ fn prune_tool_results(messages: &mut [LlmMessage], keep: usize) {
     }
 }
 
-async fn budget_gate(store: &S, project_id: &str, emp_id: &str, cancel: &CancellationToken) -> Result<(), String> {
+pub(crate) async fn budget_gate(store: &S, project_id: &str, emp_id: &str, cancel: &CancellationToken) -> Result<(), String> {
     loop {
         let Some(p) = store.project(project_id) else { return Err("Dự án không tồn tại".into()) };
         if p.budget_usd <= 0.0 || p.spent_usd < p.budget_usd {
@@ -249,7 +249,7 @@ fn short(s: &str, n: usize) -> String {
     }
 }
 
-fn describe_call(name: &str, input: &Value) -> String {
+pub(crate) fn describe_call(name: &str, input: &Value) -> String {
     let g = |k: &str| input.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
     if let Some((server, tool)) = name.split_once("__") {
         let what = match tool {
@@ -585,6 +585,11 @@ async fn run_job(store: &S, job: Job, model: Option<&str>, cancel: &Cancellation
     if !library.is_empty() && !matches!(job.phase, "meeting_opinion" | "meeting_ballot" | "meeting_vote" | "standup") {
         system.push_str(&library);
         tools.push(crate::tools::read_skill_tool());
+    }
+    // Product roles drive their own Claude CLI (own session per project, company tools over MCP).
+    if crate::cli_agent::wants_cli(&emp, job.phase) {
+        let has_library = tools.iter().any(|t| t.name == "read_skill");
+        return crate::cli_agent::run(store, &job, &emp, &project, &dir, &system, has_library, model, cancel).await;
     }
     let mcp_overrides = store.with(|s| s.settings.mcp.clone());
     let mut mcp = if emp.provider == ProviderId::Mock {

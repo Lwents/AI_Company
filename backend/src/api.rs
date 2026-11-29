@@ -40,6 +40,12 @@ pub fn router(store: S) -> Router {
         .route("/api/auth/login", post(crate::auth::login))
         .route("/api/auth/logout", post(crate::auth::logout))
         .route("/api/auth/status", get(crate::auth::status))
+        // Company tools for the employees' Claude CLI (token per running job; loopback only, see auth::guard).
+        .route("/api/cli-mcp/{token}", post(crate::cli_agent::mcp_endpoint).get(|| async { axum::http::StatusCode::METHOD_NOT_ALLOWED }))
+        // A long agent session with screenshots easily exceeds axum's default 2 MB body limit.
+        .route("/api/cli-llm/{token}/{*rest}", post(crate::cli_agent::llm_endpoint).layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)))
+        .route("/api/oc-llm/{token}/{*rest}", post(crate::cli_agent::oc_llm_endpoint).layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)))
+        .route("/api/cx-llm/{token}/{*rest}", post(crate::cli_agent::cx_llm_endpoint).layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)))
         .route("/api/resources", get(resource_accounts))
         .route("/api/resources/{src}/{id}", get(resource_quota))
         .route("/api/xoay", get(resource_xoay_status))

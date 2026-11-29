@@ -43,10 +43,10 @@ pub struct ServerConfig {
 }
 
 impl ServerConfig {
-    fn for_this_os(&self) -> bool {
+    pub(crate) fn for_this_os(&self) -> bool {
         self.os.is_empty() || self.os.iter().any(|o| o == std::env::consts::OS)
     }
-    fn effective_args(&self) -> &[String] {
+    pub(crate) fn effective_args(&self) -> &[String] {
         match (&self.args_linux, std::env::consts::OS) {
             (Some(a), "linux") => a,
             _ => &self.args,
@@ -207,7 +207,7 @@ fn skip_mcp_for_phase(phase: &str) -> bool {
 }
 
 /// Phases where Playwright browser automation is actually useful.
-fn browser_phase(phase: &str) -> bool {
+pub(crate) fn browser_phase(phase: &str) -> bool {
     matches!(
         phase,
         "design" | "implement" | "fast_build" | "review" | "test" | "design_review" | "final_qa" | "security" | "documentation" | "release" | "adhoc"

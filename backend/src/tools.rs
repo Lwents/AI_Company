@@ -933,7 +933,7 @@ fn is_safe(cmd: &str) -> bool {
     .any(|p| c == p.trim() || c.starts_with(p))
 }
 
-async fn kill_process_tree(child: &mut tokio::process::Child) {
+pub(crate) async fn kill_process_tree(child: &mut tokio::process::Child) {
     #[cfg(windows)]
     if let Some(pid) = child.id() {
         let mut tk = tokio::process::Command::new("taskkill");

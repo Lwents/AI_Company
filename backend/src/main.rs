@@ -2,6 +2,7 @@ mod agent;
 mod api;
 mod auth;
 mod chat;
+mod cli_agent;
 mod config;
 mod gitflow;
 mod harness;
@@ -95,6 +96,7 @@ async fn main() {
 
     // Automatic restarts after a failure that were still pending when the server stopped.
     workflow::resume_pending_retries(&store);
+    cli_agent::stop_leftovers(&store);
     // On a server, an update restarts the process: carry on with the projects it interrupted.
     if std::env::var("RESUME_ON_START").is_ok_and(|v| v == "1") {
         let ids = std::mem::take(&mut *store.interrupted.lock().unwrap());
