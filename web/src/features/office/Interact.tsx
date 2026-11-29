@@ -92,6 +92,7 @@ function PlainChat({
   const listRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const stickRef = useRef(true);
   const e = state?.employees.find((x) => x.id === empId);
   const msgs = (state?.messages ?? [])
     .filter(
@@ -106,15 +107,19 @@ function PlainChat({
     replying || (last?.from === "chairman" && Date.now() - last.ts < 60_000);
 
   useEffect(() => {
-    inputRef.current?.focus();
+    const touch = typeof matchMedia === "function" && matchMedia("(hover: none) and (pointer: coarse)").matches;
+    if (!touch) inputRef.current?.focus();
   }, []);
   useEffect(() => {
-    listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
+    if (stickRef.current && listRef.current) {
+      listRef.current.scrollTo({ top: listRef.current.scrollHeight });
+    }
   }, [msgs.length, waiting]);
 
   if (!e) return null;
   const send = async () => {
     if (!text.trim() || sending) return;
+    stickRef.current = true;
     setSending(true);
     setErr("");
     try {
@@ -180,7 +185,14 @@ function PlainChat({
           ✖
         </button>
       </div>
-      <div className="oc-list" ref={listRef}>
+      <div
+        className="oc-list"
+        ref={listRef}
+        onScroll={() => {
+          const el = listRef.current;
+          if (el) stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+        }}
+      >
         {msgs.length === 0 && (
           <p className="muted small">
             Chưa có tin nhắn. Hãy chào {e.name} hoặc giao việc.

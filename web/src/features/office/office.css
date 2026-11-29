@@ -114,6 +114,9 @@
   flex: 1;
   min-height: 80px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -184,9 +187,24 @@
   padding: 5px 8px 5px 2px;
 }
 
-@media (max-width: 420px) {
-  .office-chat {
-    right: 12px;
+@media (max-width: 700px) {
+  .office-chat:not(.term):not(.embedded) {
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    width: auto;
+    max-height: calc(100% - 16px);
+    overflow: hidden;
+  }
+  .oc-list {
+    min-height: 48px;
+  }
+  .office-chat .oc-head button {
+    min-width: 36px;
+    min-height: 36px;
+  }
+  .oc-input button.primary {
+    min-height: 40px;
   }
 }
 

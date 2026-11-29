@@ -1,4 +1,4 @@
-/* The maintainer's real Claude CLI in a terminal window. */
+/* The maintainer's real coding CLI (Claude CLI) in a terminal window. */
 .office-chat.term {
   --t-bg: #0c0c0c;
   --t-ink: #e6e6e6;
@@ -31,9 +31,18 @@
   border-bottom: 1px solid var(--t-line);
   white-space: nowrap;
   min-width: 0;
+  overflow: hidden;
+}
+.term-bar b {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .term-bar .grow {
   flex: 1;
+}
+.term-bar .dim.small {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .term-led {
   width: 8px;
@@ -55,8 +64,13 @@
   color: var(--t-dim);
   font: inherit;
   font-size: 15px;
-  min-height: 30px;
+  min-width: 34px;
+  min-height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   padding: 0 8px;
+  flex: none;
   cursor: pointer;
 }
 .term-close:hover {
@@ -129,7 +143,14 @@ html.term-lock body {
   padding: 4px 8px;
   border-top: 1px solid var(--t-line);
   overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x;
+  scrollbar-width: none;
   flex: none;
+}
+.term-keys::-webkit-scrollbar {
+  display: none;
 }
 .term-keys button,
 .term-line button {
@@ -195,8 +216,48 @@ html.term-lock body {
   padding: 6px 8px 6px 2px;
 }
 @media (max-width: 760px) {
+  .term-bar {
+    padding: 4px 4px 4px 10px;
+  }
   .term-bar .dim:not(.small) {
     display: none;
+  }
+  .term-host {
+    padding: 4px 2px 2px 6px;
+  }
+  .term-host .xterm-viewport::-webkit-scrollbar {
+    width: 5px;
+  }
+  .term-host .xterm-viewport::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .term-host .xterm-viewport::-webkit-scrollbar-thumb {
+    background: rgba(148, 176, 194, 0.35);
+    border: 0;
+  }
+  .term-jump {
+    min-height: 36px;
+    padding: 0 14px;
+    font-size: 13px;
+  }
+  .term-keys {
+    padding: 6px 8px;
+    gap: 6px;
+  }
+  .term-keys button {
+    min-height: 36px;
+    padding: 0 11px;
+  }
+  .term-line {
+    padding: 6px 8px max(8px, env(safe-area-inset-bottom));
+  }
+  .term-input-box .t-img {
+    width: 40px;
+    min-height: 40px;
+  }
+  .term-line button {
+    min-height: 40px;
+    padding: 0 14px;
   }
 }
 

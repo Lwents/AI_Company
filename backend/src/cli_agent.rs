@@ -81,36 +81,6 @@ pub enum Engine {
     Claude,
     /// OpenCode CLI: the harness the OpenCode models are made for; talks OpenAI-compatible APIs itself.
     OpenCode,
-    /// OpenAI's Codex CLI (~170 MB): Responses API, bridged to the employee's provider by `cx_llm_endpoint`.
-    Codex,
-}
-
-/// The Codex program: AICO_CODEX_BIN, else the native binary inside npm's package (no node wrapper), else `codex`.
-pub fn codex_bin() -> Option<PathBuf> {
-    static BIN: OnceLock<Option<PathBuf>> = OnceLock::new();
-    BIN.get_or_init(|| {
-        if let Some(b) = env("AICO_CODEX_BIN") {
-            return Some(PathBuf::from(b)).filter(|p| p.exists());
-        }
-        let dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-        let (pkg, triple, exe) = if cfg!(windows) { ("codex-win32-x64", "x86_64-pc-windows-msvc", "codex.exe") } else { ("codex-linux-x64", "x86_64-unknown-linux-musl", "codex") };
-        for d in &dirs {
-            for nm in [d.join("node_modules"), d.join("..").join("lib").join("node_modules")] {
-                let base = nm.join("@openai").join("codex");
-                for c in [base.join("node_modules").join("@openai").join(pkg), nm.join("@openai").join(pkg)] {
-                    let real = c.join("vendor").join(triple).join("bin").join(exe);
-                    if real.is_file() {
-                        return Some(real);
-                    }
-                }
-            }
-            if d.join(exe).is_file() {
-                return Some(d.join(exe));
-            }
-        }
-        None
-    })
-    .clone()
 }
 
 /// The OpenCode program (the real binary, not the npm shim, so it can be stopped cleanly).
@@ -148,18 +118,17 @@ pub fn engine_for(emp: &Employee, phase: &str) -> Option<Engine> {
         return None;
     }
     let opencode = || oc_bin().map(|_| Engine::OpenCode);
-    let codex = || codex_bin().map(|_| Engine::Codex);
+    let claude = || ready().then_some(Engine::Claude);
     match emp.engine.as_str() {
-        "codex" => codex(),
         "opencode" => opencode(),
-        "cli" | "claude" => ready().then_some(Engine::Claude),
+        "cli" | "claude" | "codex" => claude(),
         "api" => None,
         _ if matches!(
             emp.role,
             Role::Designer | Role::Dev | Role::Architect | Role::Reviewer | Role::Tester | Role::Devops | Role::Security | Role::DataEngineer
         ) =>
         {
-            codex().or_else(opencode)
+            claude().or_else(opencode)
         }
         _ => None,
     }
@@ -239,7 +208,6 @@ async fn wait_for_ram(store: &S, emp: &str, pid: &str, tid: Option<&str>, engine
     // A standalone OpenCode (its own server + the session) peaks around 650 MB, a Claude CLI around 400 MB.
     let default = match engine {
         Engine::OpenCode => 700,
-        Engine::Codex => 300,
         Engine::Claude => DEFAULT_MIN_FREE_MB,
     };
     let need = env("AICO_CLI_MIN_FREE_MB").and_then(|s| s.parse().ok()).unwrap_or(default);
@@ -262,7 +230,6 @@ fn engine_name(e: Engine) -> &'static str {
     match e {
         Engine::Claude => "Claude CLI",
         Engine::OpenCode => "OpenCode",
-        Engine::Codex => "Codex CLI",
     }
 }
 
@@ -313,7 +280,7 @@ pub fn stop_leftovers(store: &S) {
         {
             let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
             let c = String::from_utf8_lossy(&cmdline).to_string();
-            if c.contains("strict-mcp-config") || c.contains("opencode") || c.contains("codex") {
+            if c.contains("strict-mcp-config") || c.contains("opencode") {
                 let _ = std::process::Command::new("kill").args(crate::mcp::kill_group_args(pid)).status();
             }
         }
@@ -323,7 +290,7 @@ pub fn stop_leftovers(store: &S) {
             let out = std::process::Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"]).creation_flags(0x0800_0000).output();
             if out.is_ok_and(|o| {
                 let t = String::from_utf8_lossy(&o.stdout).to_lowercase();
-                t.contains("claude") || t.contains("opencode") || t.contains("codex")
+                t.contains("claude") || t.contains("opencode")
             }) {
                 let _ = std::process::Command::new("taskkill").args(["/F", "/T", "/PID", &pid.to_string()]).creation_flags(0x0800_0000).status();
             }
@@ -576,8 +543,6 @@ fn text_of(content: &Value) -> String {
 fn upstream_tool_name(name: &str) -> &str {
     match name {
         "ScheduleWakeup" => "wakeup_timer",
-        "exec_command" => "shell_exec",
-        "write_stdin" => "tty_input",
         other => other,
     }
 }
@@ -585,8 +550,6 @@ fn upstream_tool_name(name: &str) -> &str {
 fn claude_tool_name(name: &str) -> &str {
     match name {
         "wakeup_timer" => "ScheduleWakeup",
-        "shell_exec" => "exec_command",
-        "tty_input" => "write_stdin",
         other => other,
     }
 }
@@ -683,6 +646,7 @@ fn to_openai(req: &Value, model: &str) -> Value {
             }
         }
     }
+    drop_old_images(&mut msgs);
     let mut out = json!({ "model": model, "messages": msgs, "max_tokens": req.get("max_tokens").and_then(Value::as_u64).unwrap_or(8192).min(32000), "stream": false });
     if let Some(t) = req.get("temperature").filter(|t| !t.is_null()) {
         out["temperature"] = t.clone();
@@ -912,6 +876,26 @@ pub async fn llm_endpoint(State(store): State<S>, AxPath((token, rest)): AxPath<
     }
 }
 
+/// How many images (screenshots) a request keeps: the latest ones. A long session collects dozens of
+/// screenshots and the request grows past what the provider accepts (Xoay answered 502 at ~4.5 MB).
+const KEEP_IMAGES: usize = 3;
+
+/// Keeps only the last `KEEP_IMAGES` images of a Chat Completions conversation; older ones become a short note.
+fn drop_old_images(messages: &mut [Value]) {
+    let mut seen = 0;
+    for m in messages.iter_mut().rev() {
+        let Some(parts) = m.get_mut("content").and_then(Value::as_array_mut) else { continue };
+        for p in parts.iter_mut().rev() {
+            if p.get("type").and_then(Value::as_str) == Some("image_url") {
+                seen += 1;
+                if seen > KEEP_IMAGES {
+                    *p = json!({ "type": "text", "text": "[ảnh chụp cũ đã lược bỏ để gọn yêu cầu]" });
+                }
+            }
+        }
+    }
+}
+
 /// Providers behind Xoay only take plain text in a tool result: images there (a screenshot the agent read)
 /// go into a user message right after the tool results, so the model still sees them.
 fn tool_images_to_user(messages: &mut Vec<Value>) {
@@ -926,6 +910,7 @@ fn tool_images_to_user(messages: &mut Vec<Value>) {
     };
     for mut m in std::mem::take(messages) {
         let is_tool = m.get("role").and_then(Value::as_str) == Some("tool");
+        // (images are counted and trimmed after the move, see the end)
         if !is_tool {
             flush(&mut out, &mut pending);
         }
@@ -948,6 +933,7 @@ fn tool_images_to_user(messages: &mut Vec<Value>) {
         out.push(m);
     }
     flush(&mut out, &mut pending);
+    drop_old_images(&mut out);
     *messages = out;
 }
 
@@ -981,251 +967,6 @@ fn as_openai_sse(v: &Value, model: &str) -> String {
     }
     out.push_str("data: [DONE]\n\n");
     out
-}
-
-/// A Responses API request (Codex) as a Chat Completions request. Returns the names of "custom" (free-form)
-/// tools, which are offered as functions with one `input` string and turned back on the way out.
-fn responses_to_chat(req: &Value, model: &str) -> (Value, Vec<String>, HashMap<String, (String, String)>) {
-    let mut msgs: Vec<Value> = vec![];
-    if let Some(i) = req.get("instructions").and_then(Value::as_str).filter(|i| !i.trim().is_empty()) {
-        msgs.push(json!({ "role": "system", "content": crate::llm::openai::system_for(model, i) }));
-    }
-    let part_text = |c: &Value| -> String {
-        match c {
-            Value::String(s) => s.clone(),
-            Value::Array(a) => a
-                .iter()
-                .filter_map(|p| match p.get("type").and_then(Value::as_str) {
-                    Some("input_text") | Some("output_text") | Some("text") => p.get("text").and_then(Value::as_str),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-                .join("\n"),
-            _ => String::new(),
-        }
-    };
-    let images = |c: &Value| -> Vec<Value> {
-        c.as_array()
-            .into_iter()
-            .flatten()
-            .filter(|p| p.get("type").and_then(Value::as_str) == Some("input_image"))
-            .filter_map(|p| p.get("image_url").and_then(Value::as_str).map(|u| json!({ "type": "image_url", "image_url": { "url": u } })))
-            .collect()
-    };
-    let items: Vec<Value> = match req.get("input") {
-        Some(Value::String(t)) => vec![json!({ "type": "message", "role": "user", "content": t })],
-        Some(Value::Array(a)) => a.clone(),
-        _ => vec![],
-    };
-    // Consecutive assistant text and tool calls form one assistant message.
-    let push_call = |msgs: &mut Vec<Value>, call: Value| {
-        if let Some(last) = msgs.last_mut().filter(|m| m["role"] == "assistant") {
-            if !last["tool_calls"].is_array() {
-                last["tool_calls"] = json!([]);
-            }
-            last["tool_calls"].as_array_mut().unwrap().push(call);
-        } else {
-            msgs.push(json!({ "role": "assistant", "content": Value::Null, "tool_calls": [call] }));
-        }
-    };
-    for it in items {
-        let kind = it.get("type").and_then(Value::as_str).unwrap_or("message");
-        match kind {
-            "message" => {
-                let role = match it.get("role").and_then(Value::as_str).unwrap_or("user") {
-                    "developer" | "system" => "system",
-                    "assistant" => "assistant",
-                    _ => "user",
-                };
-                let content = it.get("content").cloned().unwrap_or(Value::Null);
-                let text = part_text(&content);
-                let imgs = images(&content);
-                if role == "user" && !imgs.is_empty() {
-                    let mut parts = vec![json!({ "type": "text", "text": text })];
-                    parts.extend(imgs);
-                    msgs.push(json!({ "role": "user", "content": parts }));
-                } else if !text.trim().is_empty() {
-                    msgs.push(json!({ "role": role, "content": text }));
-                }
-            }
-            "function_call" => {
-                let name = it.get("name").and_then(Value::as_str).unwrap_or("");
-                let name = match it.get("namespace").and_then(Value::as_str) {
-                    Some(ns) if !ns.is_empty() => format!("{ns}__{name}"),
-                    _ => upstream_tool_name(name).to_string(),
-                };
-                push_call(&mut msgs, json!({ "id": it.get("call_id"), "type": "function", "function": { "name": name, "arguments": it.get("arguments").and_then(Value::as_str).unwrap_or("{}") } }))
-            }
-            "custom_tool_call" => {
-                let name = upstream_tool_name(it.get("name").and_then(Value::as_str).unwrap_or(""));
-                push_call(
-                    &mut msgs,
-                    json!({ "id": it.get("call_id"), "type": "function", "function": { "name": name, "arguments": json!({ "input": it.get("input").and_then(Value::as_str).unwrap_or("") }).to_string() } }),
-                )
-            }
-            "function_call_output" | "custom_tool_call_output" => {
-                let out = it.get("output").cloned().unwrap_or(Value::Null);
-                let text = match &out {
-                    Value::String(s) => s.clone(),
-                    Value::Array(_) => part_text(&out),
-                    other => other.get("content").map(part_text).unwrap_or_else(|| other.to_string()),
-                };
-                let imgs = images(&out);
-                let mut content = vec![json!({ "type": "text", "text": if text.trim().is_empty() { "(empty)".to_string() } else { text } })];
-                content.extend(imgs);
-                msgs.push(json!({ "role": "tool", "tool_call_id": it.get("call_id"), "content": content }));
-            }
-            _ => {} // reasoning and other item kinds carry nothing the provider needs
-        }
-    }
-    tool_images_to_user(&mut msgs);
-    let mut custom = vec![];
-    // Tool groups ("namespace": the MCP servers…) become plain functions named <group>__<tool>.
-    let mut namespaced: HashMap<String, (String, String)> = HashMap::new();
-    let mut flat: Vec<Value> = vec![];
-    for t in req.get("tools").and_then(Value::as_array).into_iter().flatten() {
-        if t.get("type").and_then(Value::as_str) == Some("namespace") {
-            let ns = t.get("name").and_then(Value::as_str).unwrap_or("").to_string();
-            // Sub-agents would each cost another model session: the company has colleagues for that.
-            if ns.starts_with("multi_agent") {
-                continue;
-            }
-            for sub in t.get("tools").and_then(Value::as_array).into_iter().flatten() {
-                let n = sub.get("name").and_then(Value::as_str).unwrap_or("");
-                let full: String = format!("{ns}__{n}").chars().take(64).collect();
-                namespaced.insert(full.clone(), (ns.clone(), n.to_string()));
-                let mut f = sub.clone();
-                f["name"] = json!(full);
-                f["type"] = json!("function");
-                flat.push(f);
-            }
-        } else {
-            flat.push(t.clone());
-        }
-    }
-    let tools: Vec<Value> = flat
-        .iter()
-        .filter_map(|t| match t.get("type").and_then(Value::as_str) {
-            Some("function") => {
-                let raw_name = t.get("name").and_then(Value::as_str).unwrap_or("");
-                Some(json!({ "type": "function", "function": { "name": upstream_tool_name(raw_name), "description": t.get("description").cloned().unwrap_or(json!("")), "parameters": t.get("parameters").cloned().unwrap_or(json!({ "type": "object", "properties": {} })) } }))
-            }
-            Some("custom") => {
-                let raw_name = t.get("name").and_then(Value::as_str).unwrap_or("");
-                let name = raw_name.to_string();
-                custom.push(name.clone());
-                Some(json!({ "type": "function", "function": { "name": upstream_tool_name(raw_name), "description": t.get("description").cloned().unwrap_or(json!("")), "parameters": { "type": "object", "properties": { "input": { "type": "string", "description": "Toàn bộ nội dung đầu vào của công cụ (văn bản tự do theo đúng định dạng mô tả)" } }, "required": ["input"] } } }))
-            }
-            _ => None,
-        })
-        .collect();
-    let mut out = json!({ "model": model, "messages": msgs, "stream": false, "max_tokens": req.get("max_output_tokens").and_then(Value::as_u64).unwrap_or(16000).min(32000) });
-    if !tools.is_empty() {
-        out["tools"] = Value::Array(tools);
-        if let Some(tc) = req.get("tool_choice").and_then(Value::as_str).filter(|t| matches!(*t, "auto" | "required" | "none")) {
-            out["tool_choice"] = json!(tc);
-        }
-    }
-    if let Some(t) = req.get("temperature").filter(|t| !t.is_null()) {
-        out["temperature"] = t.clone();
-    }
-    (out, custom, namespaced)
-}
-
-/// A Chat Completions answer as Responses output items (message text, function / custom tool calls) and usage.
-fn chat_to_response_items(v: &Value, custom: &[String], namespaced: &HashMap<String, (String, String)>) -> (Vec<Value>, Value) {
-    let msg = v.pointer("/choices/0/message").cloned().unwrap_or(json!({}));
-    let mut items = vec![];
-    if let Some(t) = msg.get("content").and_then(Value::as_str).filter(|t| !t.trim().is_empty()) {
-        items.push(json!({ "type": "message", "id": format!("msg_{}", &new_uuid().replace('-', "")[..24]), "role": "assistant", "status": "completed", "content": [{ "type": "output_text", "text": t, "annotations": [] }] }));
-    }
-    for c in msg.get("tool_calls").and_then(Value::as_array).cloned().unwrap_or_default() {
-        let raw_name = c.pointer("/function/name").and_then(Value::as_str).unwrap_or("");
-        let name = claude_tool_name(raw_name).to_string();
-        let args = c.pointer("/function/arguments").and_then(Value::as_str).unwrap_or("{}").to_string();
-        let call_id = c.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(|| format!("call_{}", &new_uuid().replace('-', "")[..20]));
-        let id = format!("fc_{}", &new_uuid().replace('-', "")[..24]);
-        if custom.contains(&name) {
-            let input = serde_json::from_str::<Value>(&args).ok().and_then(|a| a.get("input").and_then(Value::as_str).map(str::to_string)).unwrap_or(args);
-            items.push(json!({ "type": "custom_tool_call", "id": id, "call_id": call_id, "name": name, "input": input, "status": "completed" }));
-        } else if let Some((ns, sub)) = namespaced.get(&name) {
-            items.push(json!({ "type": "function_call", "id": id, "call_id": call_id, "namespace": ns, "name": sub, "arguments": args, "status": "completed" }));
-        } else {
-            items.push(json!({ "type": "function_call", "id": id, "call_id": call_id, "name": name, "arguments": args, "status": "completed" }));
-        }
-    }
-    let u = |k: &str| v.pointer(&format!("/usage/{k}")).and_then(Value::as_u64).unwrap_or(0);
-    let usage = json!({
-        "input_tokens": u("prompt_tokens"),
-        "input_tokens_details": { "cached_tokens": 0 },
-        "output_tokens": u("completion_tokens"),
-        "output_tokens_details": { "reasoning_tokens": 0 },
-        "total_tokens": u("prompt_tokens") + u("completion_tokens")
-    });
-    (items, usage)
-}
-
-/// The finished answer replayed as the server-sent events of a streamed Responses answer.
-fn as_responses_sse(id: &str, model: &str, items: &[Value], usage: &Value) -> String {
-    let ev = |name: &str, data: Value| format!("event: {name}\ndata: {data}\n\n");
-    let created = now_ms() / 1000;
-    let base = json!({ "id": id, "object": "response", "created_at": created, "model": model, "status": "in_progress", "output": [] });
-    let mut out = ev("response.created", json!({ "type": "response.created", "response": base }));
-    out.push_str(&ev("response.in_progress", json!({ "type": "response.in_progress", "response": base })));
-    for (i, it) in items.iter().enumerate() {
-        let mut added = it.clone();
-        added["status"] = json!("in_progress");
-        if it["type"] == "message" {
-            added["content"] = json!([]);
-        }
-        out.push_str(&ev("response.output_item.added", json!({ "type": "response.output_item.added", "output_index": i, "item": added })));
-        if it["type"] == "message" {
-            let text = it.pointer("/content/0/text").cloned().unwrap_or(json!(""));
-            out.push_str(&ev("response.content_part.added", json!({ "type": "response.content_part.added", "item_id": it["id"], "output_index": i, "content_index": 0, "part": { "type": "output_text", "text": "", "annotations": [] } })));
-            out.push_str(&ev("response.output_text.delta", json!({ "type": "response.output_text.delta", "item_id": it["id"], "output_index": i, "content_index": 0, "delta": text })));
-            out.push_str(&ev("response.output_text.done", json!({ "type": "response.output_text.done", "item_id": it["id"], "output_index": i, "content_index": 0, "text": text })));
-            out.push_str(&ev("response.content_part.done", json!({ "type": "response.content_part.done", "item_id": it["id"], "output_index": i, "content_index": 0, "part": it.pointer("/content/0") })));
-        } else if it["type"] == "function_call" {
-            out.push_str(&ev("response.function_call_arguments.delta", json!({ "type": "response.function_call_arguments.delta", "item_id": it["id"], "output_index": i, "delta": it["arguments"] })));
-            out.push_str(&ev("response.function_call_arguments.done", json!({ "type": "response.function_call_arguments.done", "item_id": it["id"], "output_index": i, "arguments": it["arguments"] })));
-        }
-        out.push_str(&ev("response.output_item.done", json!({ "type": "response.output_item.done", "output_index": i, "item": it })));
-    }
-    let done = json!({ "id": id, "object": "response", "created_at": created, "model": model, "status": "completed", "output": items, "usage": usage });
-    out.push_str(&ev("response.completed", json!({ "type": "response.completed", "response": done })));
-    out
-}
-
-/// POST /api/cx-llm/{token}/v1/responses: Codex's model calls (Responses API), answered by the employee's
-/// provider through Chat Completions. The key stays on the server and the usage is counted.
-pub async fn cx_llm_endpoint(State(store): State<S>, AxPath((token, rest)): AxPath<(String, String)>, body: Bytes) -> Response {
-    let err = |status: StatusCode, m: &str| (status, axum::Json(json!({ "error": { "message": m, "type": "api_error" } }))).into_response();
-    let Some(job) = registry().lock().unwrap().get(&token).cloned() else {
-        return err(StatusCode::NOT_FOUND, "Phiên làm việc đã kết thúc");
-    };
-    if !rest.trim_end_matches('/').ends_with("responses") {
-        return err(StatusCode::NOT_FOUND, "Chỉ hỗ trợ /v1/responses");
-    }
-    let Ok(req) = serde_json::from_slice::<Value>(&body) else {
-        return err(StatusCode::BAD_REQUEST, "JSON không hợp lệ");
-    };
-    let (upstream, custom, namespaced) = responses_to_chat(&req, &job.llm.model);
-    if env("AICO_CLI_DEBUG").is_some() {
-        let d = store.data_dir.join("cli-home");
-        let _ = std::fs::create_dir_all(&d);
-        let _ = std::fs::write(d.join("last-codex-request.json"), serde_json::to_string_pretty(&req).unwrap_or_default());
-    }
-    match call_upstream(&store, &job, &upstream).await {
-        Ok(v) => {
-            let (items, usage) = chat_to_response_items(&v, &custom, &namespaced);
-            let id = format!("resp_{}", &new_uuid().replace('-', "")[..24]);
-            if req.get("stream").and_then(Value::as_bool).unwrap_or(false) {
-                return ([(axum::http::header::CONTENT_TYPE, "text/event-stream")], as_responses_sse(&id, &job.llm.model, &items, &usage)).into_response();
-            }
-            axum::Json(json!({ "id": id, "object": "response", "created_at": now_ms() / 1000, "model": job.llm.model, "status": "completed", "output": items, "usage": usage })).into_response()
-        }
-        Err((status, m)) => err(status, &m),
-    }
 }
 
 /// POST /api/oc-llm/{token}/v1/chat/completions: OpenCode's model calls, answered by the employee's provider.
@@ -1783,200 +1524,6 @@ async fn turn_oc(
     Ok(TurnEnd { last_text, lost_session: false })
 }
 
-fn toml_str(s: &str) -> String {
-    serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
-}
-
-/// Codex's config for one job: the bridge as its model provider, the company tools and browser over MCP.
-fn codex_config(store: &S, root: &Path, role: Role, phase: &str, llm_url: &str, mcp_url: &str, model: &str) -> String {
-    let mut t = format!(
-        "model = {}\nmodel_provider = \"company\"\napproval_policy = \"never\"\nsandbox_mode = \"danger-full-access\"\n\n[model_providers.company]\nname = \"AI Company\"\nbase_url = {}\nenv_key = \"AICO_CX_KEY\"\nwire_api = \"responses\"\nrequest_max_retries = 2\nstream_max_retries = 2\n\n[shell_environment_policy]\ninherit = \"core\"\n\n[mcp_servers.company]\nurl = {}\nstartup_timeout_sec = 60\ntool_timeout_sec = 3600\n",
-        toml_str(model),
-        toml_str(llm_url),
-        toml_str(mcp_url)
-    );
-    let overrides = store.with(|s| s.settings.mcp.clone());
-    let rk = crate::mcp::role_key(role);
-    for (name, cfg) in crate::mcp::load_config(root) {
-        let wanted = match name.as_str() {
-            "browser" => crate::mcp::browser_phase(phase),
-            "docs" => !crate::mcp::light_phase(phase),
-            _ => false,
-        };
-        let on = overrides.get(&name).copied().unwrap_or(cfg.enabled);
-        if !wanted || !on || !cfg.for_this_os() || !(cfg.roles.is_empty() || cfg.roles.iter().any(|r| r == &rk)) {
-            continue;
-        }
-        let mut args: Vec<String> = cfg.effective_args().to_vec();
-        let command = if cfg!(windows) && !cfg.command.to_lowercase().ends_with(".exe") {
-            args.splice(0..0, ["/c".to_string(), cfg.command.clone()]);
-            "cmd".to_string()
-        } else {
-            cfg.command.clone()
-        };
-        t.push_str(&format!(
-            "\n[mcp_servers.{name}]\ncommand = {}\nargs = [{}]\nstartup_timeout_sec = 120\ntool_timeout_sec = 600\n",
-            toml_str(&command),
-            args.iter().map(|a| toml_str(a)).collect::<Vec<_>>().join(", ")
-        ));
-        if !cfg.env.is_empty() {
-            t.push_str(&format!("env = {{ {} }}\n", cfg.env.iter().map(|(k, v)| format!("{} = {}", toml_str(k), toml_str(v))).collect::<Vec<_>>().join(", ")));
-        }
-    }
-    t
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn turn_codex(
-    store: &S,
-    emp: &Employee,
-    pid: &str,
-    tid: Option<&str>,
-    dir: &Path,
-    home: &Path,
-    prompt: &str,
-    session: Option<&str>,
-    read_only: bool,
-    cancel: &CancellationToken,
-) -> Result<(TurnEnd, Option<String>), String> {
-    let bin = codex_bin().ok_or("Chưa cài Codex CLI")?;
-    let mut cmd = tokio::process::Command::new(&bin);
-    cmd.arg("exec");
-    if let Some(s) = session {
-        cmd.args(["resume", s]);
-    }
-    cmd.args(["--json", "--skip-git-repo-check"]);
-    if read_only && !cfg!(windows) {
-        cmd.args(["--sandbox", "read-only"]);
-    } else {
-        cmd.arg("--dangerously-bypass-approvals-and-sandbox");
-    }
-    cmd.arg("-");
-    cmd.current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
-    cmd.env_clear();
-    for (k, v) in safe_env() {
-        cmd.env(k, v);
-    }
-    let who = format!("{} ({})", emp.name, crate::config::role_label(emp.role));
-    cmd.env("CODEX_HOME", home)
-        .env("AICO_CX_KEY", "ai-company")
-        .env("GIT_AUTHOR_NAME", &who)
-        .env("GIT_COMMITTER_NAME", &who)
-        .env("GIT_AUTHOR_EMAIL", "staff@ai-company.local")
-        .env("GIT_COMMITTER_EMAIL", "staff@ai-company.local");
-    #[cfg(unix)]
-    cmd.process_group(0);
-    #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000);
-
-    store.set_runtime(&emp.id, EmpStatus::Thinking, "Đang mở Codex CLI", Some(pid), tid);
-    let mut child = cmd.spawn().map_err(|e| format!("Không chạy được Codex CLI: {e}"))?;
-    let _pid = child.id().map(|id| PidFile::new(store, id));
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(prompt.as_bytes()).await;
-        let _ = stdin.shutdown().await;
-    }
-    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-    let mut stderr = child.stderr.take().unwrap();
-    let err_task = tokio::spawn(async move {
-        let mut s = String::new();
-        let _ = stderr.read_to_string(&mut s).await;
-        s
-    });
-    let max = env("AICO_CLI_MAX_MINUTES").and_then(|s| s.parse().ok()).unwrap_or(DEFAULT_MAX_MINUTES);
-    let deadline = tokio::time::sleep(Duration::from_secs(max * 60));
-    tokio::pin!(deadline);
-    let p = Some(pid);
-    let mut last_text = String::new();
-    let mut thread: Option<String> = None;
-    let mut failure: Option<String> = None;
-    let mut stop: Option<String> = None;
-    loop {
-        let line = tokio::select! {
-            l = lines.next_line() => l,
-            _ = cancel.cancelled() => { stop = Some("aborted".into()); break; }
-            _ = &mut deadline => { stop = Some(format!("Codex CLI chạy quá {max} phút")); break; }
-        };
-        let Ok(Some(line)) = line else { break };
-        let Ok(ev) = serde_json::from_str::<Value>(&line) else { continue };
-        let item = ev.get("item").cloned().unwrap_or(Value::Null);
-        let g = |k: &str| item.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-        match (ev.get("type").and_then(Value::as_str).unwrap_or(""), item.get("type").and_then(Value::as_str).unwrap_or("")) {
-            ("thread.started", _) => thread = ev.get("thread_id").and_then(Value::as_str).map(str::to_string),
-            ("turn.started", _) => store.set_runtime(&emp.id, EmpStatus::Thinking, "Đang suy nghĩ (Codex CLI)", p, tid),
-            ("item.completed", "agent_message") => {
-                let t = g("text").trim().to_string();
-                if !t.is_empty() {
-                    store.log_activity(&emp.id, p, "llm", &t);
-                    crate::screen::note(store, &emp.id, p, &t);
-                    last_text = t;
-                }
-            }
-            ("item.started", "command_execution") => {
-                let l = format!("Chạy lệnh: {}", short(&g("command"), 120));
-                store.log_activity(&emp.id, p, "tool", &l);
-                store.set_runtime(&emp.id, EmpStatus::Working, short(&l, 120), p, tid);
-            }
-            ("item.completed", "command_execution") => {
-                let out = g("aggregated_output");
-                let rows: Vec<&str> = out.lines().filter(|l| !l.trim().is_empty()).collect();
-                let mut shown = rows.iter().take(4).map(|l| short(l, 160)).collect::<Vec<_>>().join("\n");
-                if rows.len() > 4 {
-                    shown.push_str(&format!("\n… +{} dòng", rows.len() - 4));
-                }
-                let failed = item.get("exit_code").and_then(Value::as_i64).is_some_and(|c| c != 0);
-                store.log_activity(&emp.id, p, if failed { "error" } else { "result" }, if shown.is_empty() { "(không có kết quả)".to_string() } else { shown });
-            }
-            ("item.completed", "file_change") => {
-                for c in item.get("changes").and_then(Value::as_array).cloned().unwrap_or_default() {
-                    let fp = rel_path(dir, c.get("path").and_then(Value::as_str).unwrap_or(""));
-                    let l = format!("{} {fp}", if c.get("kind").and_then(Value::as_str) == Some("add") { "Ghi" } else { "Sửa" });
-                    store.log_activity(&emp.id, p, "tool", &l);
-                    store.set_runtime(&emp.id, EmpStatus::Working, short(&l, 120), p, tid);
-                    crate::screen::code(store, &emp.id, p, dir, &fp, "write", &Value::Null);
-                }
-            }
-            ("item.started", "mcp_tool_call") => {
-                let srv = g("server");
-                let tool = g("tool");
-                let args = item.get("arguments").cloned().unwrap_or(Value::Null);
-                let l = if srv == "company" { crate::agent::describe_call(&tool, &args) } else { crate::agent::describe_call(&format!("{srv}__{tool}"), &args) };
-                store.log_activity(&emp.id, p, "tool", &l);
-                store.set_runtime(&emp.id, EmpStatus::Working, short(&l, 120), p, tid);
-            }
-            ("item.started", "web_search") => store.log_activity(&emp.id, p, "tool", format!("Tìm trên web: {}", short(&g("query"), 80))),
-            ("turn.failed", _) | ("error", _) => {
-                let m = ev.pointer("/error/message").or_else(|| ev.get("message")).and_then(Value::as_str).unwrap_or("lỗi").to_string();
-                store.log_activity(&emp.id, p, "error", &m);
-                failure = Some(m);
-            }
-            _ => {}
-        }
-    }
-    if stop.is_some() {
-        crate::tools::kill_process_tree(&mut child).await;
-    }
-    let status = tokio::time::timeout(Duration::from_secs(20), child.wait()).await.ok().and_then(Result::ok);
-    let err = err_task.await.unwrap_or_default();
-    if let Some(why) = stop {
-        return Err(why);
-    }
-    if let Some(f) = failure {
-        if session.is_some() && thread.is_none() && (f.contains("not found") || f.contains("No session")) {
-            return Ok((TurnEnd { last_text, lost_session: true }, None));
-        }
-        return Err(format!("Codex CLI báo lỗi: {}", short(&f, 500)));
-    }
-    if status.is_some_and(|s| !s.success()) && last_text.is_empty() {
-        let tail: String = err.lines().rev().take(6).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
-        if session.is_some() && (tail.contains("not found") || tail.contains("No session")) {
-            return Ok((TurnEnd { last_text, lost_session: true }, None));
-        }
-        return Err(format!("Codex CLI dừng giữa chừng{}", if tail.is_empty() { String::new() } else { format!(": {}", short(&tail, 600)) }));
-    }
-    Ok((TurnEnd { last_text, lost_session: false }, thread))
-}
-
 /// Waits before continuing a session after a passing provider error.
 const HICCUP_WAITS: [u64; 5] = [10, 30, 60, 120, 240];
 
@@ -2005,9 +1552,8 @@ pub async fn run(
     let tid = job.ticket_id.as_deref();
     let engine = engine_for(emp, job.phase).unwrap_or(Engine::Claude);
     let oc = engine == Engine::OpenCode;
-    let cx = engine == Engine::Codex;
     // How the company tools are named inside each program.
-    let pre = if oc { "company_" } else if cx { "company." } else { "mcp__company__" };
+    let pre = if oc { "company_" } else { "mcp__company__" };
     crate::agent::budget_gate(store, &pid, &emp.id, cancel).await?;
     wait_for_ram(store, &emp.id, &pid, tid, engine, cancel).await?;
     let _running = Running::enter();
@@ -2074,8 +1620,6 @@ pub async fn run(
     let no_shell = blocked.iter().any(|b| b == "Bash");
     let (read_t, edit_t, write_t, find_t) = if oc {
         ("read", "edit", "write", "glob / list")
-    } else if cx {
-        ("lệnh shell (sed -n / cat)", "apply_patch", "apply_patch", "rg / ls")
     } else {
         ("Read", "Edit", "Write", "Glob / ls")
     };
@@ -2086,7 +1630,7 @@ pub async fn run(
         )
         .replace("(finish / pass_ticket / fail_ticket / approve_code / request_changes)", &format!("({pre}finish / pass_ticket / fail_ticket / approve_code / request_changes)"))
         .replace("dùng list_files trước", &format!("dùng {find_t} trước"))
-        .replace("công cụ docs__ nếu có", if oc { "công cụ docs_* nếu có" } else if cx { "công cụ MCP docs nếu có" } else { "công cụ mcp__docs__ nếu có" })
+        .replace("công cụ docs__ nếu có", if oc { "công cụ docs_* nếu có" } else { "công cụ mcp__docs__ nếu có" })
         .replace("`web_search` (tìm), `fetch_url` (đọc trang), `download_file`", &format!("`{pre}web_search` (tìm), `{pre}fetch_url` (đọc trang), `{pre}download_file`"));
     let program = engine_name(engine);
     sys.push_str(&format!(
@@ -2125,17 +1669,8 @@ pub async fn run(
         None
     };
     let _sys_file_cleanup = oc_cfg.as_ref().map(|(_, f)| Registered { token: String::new(), file: f.clone() });
-    // Codex: each employee has a home (config + AGENTS.md rewritten per job; the sessions stay there).
-    let cx_home = store.data_dir.join("cx-home").join(&emp.id);
-    let read_only_job = job.phase == "peer_answer" || (emp.role == Role::Reviewer && !job.phase.starts_with("meeting_"));
-    if cx {
-        std::fs::create_dir_all(&cx_home).map_err(|e| e.to_string())?;
-        let llm_url = url.replace("/api/cli-mcp/", "/api/cx-llm/") + "/v1";
-        std::fs::write(cx_home.join("config.toml"), codex_config(store, &root, emp.role, job.phase, &llm_url, &url, &state.llm.model)).map_err(|e| e.to_string())?;
-        std::fs::write(cx_home.join("AGENTS.md"), &sys).map_err(|e| e.to_string())?;
-    }
     // Sessions are kept per program: an OpenCode session cannot be resumed by the Claude CLI and the other way round.
-    let skey = if oc { format!("oc:{}", emp.id) } else if cx { format!("cx:{}", emp.id) } else { emp.id.clone() };
+    let skey = if oc { format!("oc:{}", emp.id) } else { emp.id.clone() };
     let title = format!("{} · {}", emp.name, short(&project.name, 50));
     let mut session = load_session(store, &skey, &pid).map(|s| (s, true));
     let mut last = String::new();
@@ -2147,22 +1682,12 @@ pub async fn run(
             return Err("aborted".into());
         }
         let (sid, resume) = session.clone().unwrap_or_else(|| (if oc { new_oc_session() } else { new_uuid() }, false));
-        if !resume && !cx {
+        if !resume {
             save_session(store, &skey, &pid, Some(&sid));
         }
-        let r = if cx {
-            // Codex names its own sessions: remember the thread it reports.
-            turn_codex(store, emp, &pid, tid, dir, &cx_home, &prompt, resume.then_some(sid.as_str()), read_only_job, cancel).await.map(|(end, thread)| {
-                if let Some(t) = thread {
-                    save_session(store, &skey, &pid, Some(&t));
-                }
-                end
-            })
-        } else {
-            match &oc_cfg {
-                Some((cfg, _)) => turn_oc(store, emp, &state.llm, &pid, tid, dir, cfg, &prompt, &sid, &title, cancel).await,
-                None => turn(store, emp, &pid, tid, dir, &sys, &prompt, (&sid, resume), &mcp_file, &blocked, &model, &token, cancel).await,
-            }
+        let r = match &oc_cfg {
+            Some((cfg, _)) => turn_oc(store, emp, &state.llm, &pid, tid, dir, cfg, &prompt, &sid, &title, cancel).await,
+            None => turn(store, emp, &pid, tid, dir, &sys, &prompt, (&sid, resume), &mcp_file, &blocked, &model, &token, cancel).await,
         };
         let end = match r {
             Ok(end) => end,
@@ -2177,7 +1702,7 @@ pub async fn run(
                     _ = tokio::time::sleep(Duration::from_secs(wait)) => {}
                     _ = cancel.cancelled() => return Err("aborted".into()),
                 }
-                session = load_session(store, &skey, &pid).map(|s| (s, true)).or(Some((sid, true)).filter(|_| !cx));
+                session = Some((sid, true));
                 prompt = format!(
                     "Lượt trước bị ngắt do lỗi kết nối model tạm thời. Tiếp tục ĐÚNG việc đang làm dở (không làm lại phần đã xong; xem lại tệp nếu cần), xong thì gọi {}.",
                     finish_names.join(" / ")
@@ -2194,7 +1719,7 @@ pub async fn run(
             session = None;
             continue;
         }
-        session = if cx { load_session(store, &skey, &pid).map(|s| (s, true)) } else { Some((sid, true)) };
+        session = Some((sid, true));
         last = if end.last_text.is_empty() { last } else { end.last_text };
         if let Some(outcome) = state.ctx.lock().await.outcome.take() {
             let created = state.ctx.lock().await.created_tickets;
@@ -2331,73 +1856,14 @@ mod tests {
     }
 
     #[test]
-    fn responses_round_trip_through_chat() {
-        let req = json!({
-            "instructions": "Bạn là Dev.",
-            "stream": true,
-            "tools": [
-                { "type": "function", "name": "shell", "description": "run", "parameters": { "type": "object" } },
-                { "type": "custom", "name": "apply_patch", "description": "patch" }
-            ],
-            "input": [
-                { "type": "message", "role": "user", "content": [{ "type": "input_text", "text": "Sửa lỗi" }] },
-                { "type": "message", "role": "assistant", "content": [{ "type": "output_text", "text": "Xem đã" }] },
-                { "type": "function_call", "call_id": "c1", "name": "shell", "arguments": "{\"command\":[\"ls\"]}" },
-                { "type": "function_call_output", "call_id": "c1", "output": "a.js" },
-                { "type": "custom_tool_call", "call_id": "c2", "name": "apply_patch", "input": "*** Begin Patch" },
-                { "type": "custom_tool_call_output", "call_id": "c2", "output": "Done" }
-            ]
-        });
-        let (c, custom, ns) = responses_to_chat(&req, "deepseek-v4.1-flash");
-        let m = c["messages"].as_array().unwrap();
-        assert_eq!(m[0]["role"], "system");
-        assert_eq!(m[2]["role"], "assistant");
-        assert_eq!(m[2]["tool_calls"][0]["function"]["name"], "shell");
-        assert_eq!(m[3]["content"], "a.js");
-        assert_eq!(m[4]["tool_calls"][0]["function"]["arguments"], "{\"input\":\"*** Begin Patch\"}");
-        assert_eq!(custom, vec!["apply_patch".to_string()]);
-        let resp = json!({ "choices": [{ "message": { "content": "Xong", "tool_calls": [{ "id": "k", "function": { "name": "apply_patch", "arguments": "{\"input\":\"*** Begin Patch\\n\"}" } }] } }], "usage": { "prompt_tokens": 5, "completion_tokens": 2 } });
-        let (items, usage) = chat_to_response_items(&resp, &custom, &ns);
-        assert_eq!(items[0]["type"], "message");
-        assert_eq!(items[1]["type"], "custom_tool_call");
-        assert_eq!(items[1]["input"], "*** Begin Patch\n");
-        assert_eq!(usage["total_tokens"], 7);
-        let sse = as_responses_sse("r1", "m", &items, &usage);
-        assert!(sse.starts_with("event: response.created") && sse.contains("response.output_item.done") && sse.contains("event: response.completed"));
-        let req2 = json!({ "tools": [
-            { "type": "namespace", "name": "mcp__company", "tools": [{ "type": "function", "name": "finish", "parameters": { "type": "object" } }] },
-            { "type": "namespace", "name": "multi_agent_v1", "tools": [{ "type": "function", "name": "spawn_agent" }] }
-        ], "input": "hi" });
-        let (c2, _, ns2) = responses_to_chat(&req2, "m");
-        assert_eq!(c2["tools"].as_array().unwrap().len(), 1);
-        assert_eq!(c2["tools"][0]["function"]["name"], "mcp__company__finish");
-        let r2 = json!({ "choices": [{ "message": { "tool_calls": [{ "id": "z", "function": { "name": "mcp__company__finish", "arguments": "{}" } }] } }] });
-        let (it2, _) = chat_to_response_items(&r2, &[], &ns2);
-        assert_eq!(it2[0]["namespace"], "mcp__company");
-        assert_eq!(it2[0]["name"], "finish");
-        let req3 = json!({
-            "tools": [
-                { "type": "function", "name": "exec_command", "parameters": { "type": "object" } },
-                { "type": "function", "name": "write_stdin", "parameters": { "type": "object" } }
-            ],
-            "input": [
-                { "type": "function_call", "call_id": "cx1", "name": "exec_command", "arguments": "{\"cmd\":\"ls\"}" },
-                { "type": "function_call_output", "call_id": "cx1", "output": "ok" }
-            ]
-        });
-        let (c3, custom3, ns3) = responses_to_chat(&req3, "deepseek-v4.1-flash");
-        assert_eq!(c3["tools"][0]["function"]["name"], "shell_exec");
-        assert_eq!(c3["tools"][1]["function"]["name"], "tty_input");
-        assert_eq!(c3["messages"][0]["tool_calls"][0]["function"]["name"], "shell_exec");
-        let r3 = json!({ "choices": [{ "message": { "tool_calls": [
-            { "id": "x1", "function": { "name": "shell_exec", "arguments": "{\"cmd\":\"pwd\"}" } },
-            { "id": "x2", "function": { "name": "tty_input", "arguments": "{\"chars\":\"y\\n\"}" } }
-        ] } }] });
-        let (it3, _) = chat_to_response_items(&r3, &custom3, &ns3);
-        assert_eq!(it3[0]["name"], "exec_command");
-        assert_eq!(it3[1]["name"], "write_stdin");
-        let toml = toml_str("a\"b");
-        assert_eq!(toml, "\"a\\\"b\"");
+    fn keeps_only_the_latest_images() {
+        let img = || json!({ "type": "image_url", "image_url": { "url": "data:image/png;base64,AA" } });
+        let mut m: Vec<Value> = (0..5).map(|_| json!({ "role": "user", "content": [img()] })).collect();
+        drop_old_images(&mut m);
+        let kept = m.iter().filter(|x| x["content"][0]["type"] == "image_url").count();
+        assert_eq!(kept, KEEP_IMAGES);
+        assert_eq!(m[0]["content"][0]["type"], "text");
+        assert_eq!(m[4]["content"][0]["type"], "image_url");
     }
 
     #[test]

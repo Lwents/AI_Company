@@ -20,7 +20,7 @@ const KEYS: Array<[string, string]> = [
 ];
 
 /**
- * The system maintainer = the real Claude CLI running on the server, shown in a terminal (xterm.js).
+ * The system maintainer = a real Claude CLI running on the server, shown in a terminal (xterm.js).
  * The session lives on the server: closing this window or the phone does not stop it.
  */
 export function Terminal({
@@ -39,11 +39,14 @@ export function Terminal({
   const fileRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const sendRef = useRef<(data: string) => void>(() => {});
+  const fitSyncRef = useRef<() => void>(() => {});
   const termRef = useRef<XTerm | null>(null);
   const [status, setStatus] = useState<"connecting" | "on" | "off">(
     "connecting",
   );
   const [line, setLine] = useState("");
+  /** Which CLI the maintainer drives (from the server: "Claude CLI"). */
+  const [cliName, setCliName] = useState("Claude CLI");
   const [uploading, setUploading] = useState(false);
   const [uploadErr, setUploadErr] = useState("");
   const [typing, setTyping] = useState(false);
@@ -51,14 +54,14 @@ export function Terminal({
   const typingRef = useRef(false);
   const stickRef = useRef(true);
   const touch =
-    (typeof matchMedia === "function" &&
-      matchMedia("(any-pointer: coarse)").matches) ||
-    (typeof navigator !== "undefined" && navigator.maxTouchPoints > 0);
+    typeof matchMedia === "function" &&
+    (matchMedia("(hover: none) and (pointer: coarse)").matches ||
+      (matchMedia("(pointer: coarse)").matches && window.innerWidth <= 900));
 
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const phone = host.clientWidth < 600;
+    const phone = Math.min(host.clientWidth || window.innerWidth, window.innerWidth) < 600;
     const term = new XTerm({
       cursorBlink: true,
       fontFamily:
@@ -66,6 +69,8 @@ export function Terminal({
       fontSize: phone ? 12 : 14,
       lineHeight: 1.15,
       scrollback: 5000,
+      smoothScrollDuration: touch ? 0 : 120,
+      scrollOnUserInput: false,
       allowProposedApi: true,
       theme: {
         background: "#0c0c0c",
@@ -86,22 +91,33 @@ export function Terminal({
     }
     // Let the native browser compositor handle inertial touch scrolling on .xterm-viewport
     // instead of xterm's preventDefault() manual scrollTop stepping.
-    const vp = touch ? host.querySelector<HTMLElement>(".xterm-viewport") : null;
+    const vpEl = host.querySelector<HTMLElement>(".xterm-viewport");
     const stopTouch = (ev: TouchEvent) => ev.stopPropagation();
-    if (vp) {
-      vp.addEventListener("touchstart", stopTouch, { passive: true });
-      vp.addEventListener("touchmove", stopTouch, { passive: true });
+    if (touch && vpEl) {
+      vpEl.addEventListener("touchstart", stopTouch, { passive: true });
+      vpEl.addEventListener("touchmove", stopTouch, { passive: true });
     }
-    // Track whether the user wants to follow the latest output so streaming / redraws never drift upward.
+    // Track whether the user wants to follow the latest output so streaming / redraws never drift or snap back.
     stickRef.current = true;
-    const isAtBottom = () =>
-      term.buffer.active.viewportY >= term.buffer.active.baseY - 2;
+    const isAtBottom = () => {
+      if (term.buffer.active.baseY === 0) return true;
+      return term.buffer.active.viewportY >= term.buffer.active.baseY;
+    };
     const syncScrollFlag = () => {
       const atB = isAtBottom();
       stickRef.current = atB;
       setScrolledUp(!atB && term.buffer.active.baseY > 0);
     };
     const onScroll = term.onScroll(syncScrollFlag);
+    const onVpScroll = () => syncScrollFlag();
+    vpEl?.addEventListener("scroll", onVpScroll, { passive: true });
+    const onWheel = (ev: WheelEvent) => {
+      if (ev.deltaY < 0 && term.buffer.active.baseY > 0) {
+        stickRef.current = false;
+        setScrolledUp(true);
+      }
+    };
+    host.addEventListener("wheel", onWheel, { passive: true });
     const doFit = () => {
       try {
         fit.fit();
@@ -116,13 +132,6 @@ export function Terminal({
       }
     };
     doFit();
-    // The CLI redraws its whole screen with "erase screen" (ESC[2J) — on resize, /clear, long answers. xterm
-    // keeps the old picture in the scrollback, so scrolling up showed the same transcript several times.
-    // Drop the scrollback before each full redraw, like a native terminal running the CLI does.
-    const eraseHook = term.parser.registerCsiHandler({ final: "J" }, (params) => {
-      if (params[0] === 2) term.clear();
-      return false; // the normal erase still runs
-    });
 
     let ws: WebSocket | null = null;
     let closed = false;
@@ -131,8 +140,13 @@ export function Terminal({
     let retry: number | undefined;
     let fitTimer: number | undefined;
     const send = (data: string) => {
-      stickRef.current = true;
-      setScrolledUp(false);
+      // Ignore terminal protocol auto-responses (DSR, DA, focus reports) so clicking/focusing doesn't snap scrollback.
+      const userInput = !/^\x1b(\[[0-9;?]*[ROcIny]|\])/.test(data);
+      if (userInput) {
+        stickRef.current = true;
+        setScrolledUp(false);
+        term.scrollToBottom();
+      }
       if (ws?.readyState === WebSocket.OPEN)
         ws.send(JSON.stringify({ type: "input", data }));
     };
@@ -146,6 +160,10 @@ export function Terminal({
       if (size === sent || ws?.readyState !== WebSocket.OPEN) return;
       sent = size;
       ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
+    };
+    fitSyncRef.current = () => {
+      doFit();
+      sendSize();
     };
     const connect = () => {
       setStatus("connecting");
@@ -177,8 +195,9 @@ export function Terminal({
     };
     void fetch("/api/maintainer")
       .then((r) => (r.ok ? r.json() : null))
-      .then((i: { ptyPath?: string } | null) => {
+      .then((i: { ptyPath?: string; cli?: string } | null) => {
         if (i?.ptyPath?.startsWith("/")) ptyPath = i.ptyPath;
+        if (i?.cli) setCliName(i.cli);
       })
       .catch(() => {})
       .finally(() => {
@@ -203,9 +222,10 @@ export function Terminal({
       if (!vv || !box) return;
       box.style.height = `${Math.round(vv.height)}px`;
       box.style.transform = `translate3d(0, ${Math.round(vv.offsetTop)}px, 0)`;
-      if (stickRef.current) {
-        requestAnimationFrame(() => term.scrollToBottom());
-      }
+      requestAnimationFrame(() => {
+        doFit();
+        if (stickRef.current) term.scrollToBottom();
+      });
     };
     if (vv) {
       syncViewport();
@@ -222,14 +242,15 @@ export function Terminal({
         vv.removeEventListener("resize", syncViewport);
         vv.removeEventListener("scroll", syncViewport);
       }
-      if (vp) {
-        vp.removeEventListener("touchstart", stopTouch);
-        vp.removeEventListener("touchmove", stopTouch);
+      if (touch && vpEl) {
+        vpEl.removeEventListener("touchstart", stopTouch);
+        vpEl.removeEventListener("touchmove", stopTouch);
       }
+      vpEl?.removeEventListener("scroll", onVpScroll);
+      host.removeEventListener("wheel", onWheel);
       ro.disconnect();
       onScroll.dispose();
       onData.dispose();
-      eraseHook.dispose();
       ws?.close();
       term.dispose();
       termRef.current = null;
@@ -269,7 +290,7 @@ export function Terminal({
       ref={dialogRef}
       className={`office-chat term${embedded ? " embedded" : ""}${touch ? " term-touch" : ""}`}
       role="dialog"
-      aria-label={`Claude CLI của ${e.name}`}
+      aria-label={`${cliName} của ${e.name}`}
       onPaste={(ev) => {
         const files = Array.from(ev.clipboardData?.files ?? []);
         if (files.length) {
@@ -292,7 +313,7 @@ export function Terminal({
       <div className="term-bar">
         <span className={`term-led ${status}`} />
         <b>{e.name}</b>
-        <span className="dim">· Bảo trì hệ thống · Claude CLI</span>
+        <span className="dim">· Bảo trì hệ thống · {cliName}</span>
         <span className="grow" />
         <span className="dim small">
           {uploadErr
@@ -410,6 +431,7 @@ export function Terminal({
               onBlur={() => {
                 typingRef.current = false;
                 setTyping(false);
+                window.setTimeout(() => fitSyncRef.current(), 180);
               }}
               onChange={(ev) => setLine(ev.target.value)}
               onKeyDown={(ev) => {

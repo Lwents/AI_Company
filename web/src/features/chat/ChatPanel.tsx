@@ -22,11 +22,13 @@ export function ChatPanel() {
   const [uploading, setUploading] = useState(false);
   const [uploadErr, setUploadErr] = useState("");
   const endRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const stickRef = useRef(true);
   const fileRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const msgs = (state?.messages ?? []).filter((m) => !onlyProject || !selectedProject || m.projectId === selectedProject || !m.projectId);
   useEffect(() => {
-    endRef.current?.scrollIntoView({ block: "end" });
+    if (stickRef.current) endRef.current?.scrollIntoView({ block: "end" });
   }, [msgs.length]);
   if (!state) return null;
 
@@ -42,6 +44,7 @@ export function ChatPanel() {
   const send = async () => {
     const target = to || state.employees.find((e) => e.role === "ceo")?.id;
     if (!target || !text.trim()) return;
+    stickRef.current = true;
     await api("POST", "/api/chat", { to: target, text, projectId: selectedProject ?? undefined });
     setText("");
   };
@@ -80,7 +83,14 @@ export function ChatPanel() {
       <label className="row small pad-x">
         <input type="checkbox" checked={onlyProject} onChange={(e) => setOnlyProject(e.target.checked)} /> Chỉ dự án đang chọn
       </label>
-      <div className="msgs">
+      <div
+        className="msgs"
+        ref={listRef}
+        onScroll={() => {
+          const el = listRef.current;
+          if (el) stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+        }}
+      >
         {msgs.length === 0 && <p className="muted center">Chưa có tin nhắn.</p>}
         {msgs.map((m) => {
           const f = who(m.from);

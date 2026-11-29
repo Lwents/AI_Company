@@ -9,7 +9,11 @@
 }
 .msgs {
   flex: 1;
+  min-height: 0;
   overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
   padding: 8px 12px;
   display: flex;
   flex-direction: column;
@@ -103,7 +107,26 @@
   white-space: nowrap;
 }
 @media (max-width: 600px) {
+  .msgs {
+    padding: 8px;
+  }
+  .composer {
+    flex-wrap: wrap;
+    padding: 8px 8px max(8px, env(safe-area-inset-bottom));
+  }
   .composer select {
-    width: 102px;
+    width: 100%;
+    min-height: 38px;
+  }
+  .composer-box {
+    min-height: 40px;
+  }
+  .composer-box .attach-plus {
+    width: 38px;
+    height: 38px;
+  }
+  .composer button.primary {
+    min-height: 40px;
+    padding: 0 16px;
   }
 }

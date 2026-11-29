@@ -125,6 +125,8 @@ nav button.on {
   flex: 1;
   min-height: 0;
   overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 .panel-body {
   padding: 10px;
@@ -160,6 +162,9 @@ nav button.on {
 
 /* Phones: header on one line, one row of scrollable tabs, then either the office or a panel. */
 @media (max-width: 700px) {
+  .app {
+    overflow: hidden;
+  }
   header {
     padding: 6px 10px;
     gap: 8px;

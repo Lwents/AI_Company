@@ -163,7 +163,7 @@ def rollback():
     return ok, ("Đã quay về bản trước và khởi động lại. " if ok else "Đã chép bản trước nhưng khởi động lại lỗi: ") + out
 
 
-# ---------------------------------------------------------------- the maintainer's Claude CLI (a real terminal)
+# ---------------------------------------------------------------- the maintainer's coding CLI (a real terminal)
 def rules():
     return (
         "Bạn là nhân viên BẢO TRÌ HỆ THỐNG của AI Company, làm việc trên mã nguồn của chính hệ thống tại " + SRC + " (repo git, nhánh main). "
@@ -198,6 +198,9 @@ def cli_env():
         "FORCE_COLOR": "3",
         "DISABLE_AUTOUPDATER": "1",
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+        "CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN": "1",
+        "CLAUDE_CODE_NO_FLICKER": "0",
+        "CLAUDE_CODE_DISABLE_MOUSE": "1",
         "GIT_AUTHOR_NAME": "Khôi (Bảo trì AI Company)",
         "GIT_COMMITTER_NAME": "Khôi (Bảo trì AI Company)",
         "GIT_AUTHOR_EMAIL": "maintainer@ai-company.local",
@@ -223,34 +226,6 @@ def cli_env():
     fast = os.environ.get("AICO_CLAUDE_FAST_MODEL", "").strip() or small
     if fast:
         env["ANTHROPIC_SMALL_FAST_MODEL"] = fast  # background chores: a model that always answers quickly
-    return env
-
-
-def uses_codex():
-    return os.environ.get("AICO_MAINTAINER_CLI", "").strip().lower() == "codex"
-
-
-def codex_home():
-    return os.environ.get("AICO_CODEX_HOME") or os.path.join(os.environ.get("AICO_CLAUDE_HOME", "/home/aico"), ".codex")
-
-
-def codex_env():
-    """Codex CLI through the company's 9router (Responses API); its shell commands never see the key."""
-    home = codex_home()
-    os.makedirs(home, exist_ok=True)
-    base = os.environ.get("AICO_CODEX_BASE_URL", "http://127.0.0.1:20128/v1")
-    model = os.environ.get("AICO_CODEX_MODEL", "ag/gemini-4-neon-medium")
-    with open(os.path.join(home, "config.toml"), "w", encoding="utf-8") as f:
-        f.write(
-            f'model = "{model}"\nmodel_provider = "company"\napproval_policy = "never"\nsandbox_mode = "danger-full-access"\n\n'
-            f'[model_providers.company]\nname = "9router"\nbase_url = "{base}"\nenv_key = "AICO_CODEX_KEY"\nwire_api = "responses"\n\n'
-            '[shell_environment_policy]\ninherit = "core"\nexclude = ["AICO_CODEX_KEY", "*KEY*", "*TOKEN*", "*SECRET*"]\n'
-        )
-    with open(os.path.join(home, "AGENTS.md"), "w", encoding="utf-8") as f:
-        f.write(rules())
-    env = {k: v for k, v in cli_env().items() if not k.startswith("ANTHROPIC_") and not k.startswith("CLAUDE_")}
-    env["CODEX_HOME"] = home
-    env["AICO_CODEX_KEY"] = os.environ.get("AICO_CLAUDE_KEY") or os.environ.get("CUSTOM_API_KEY", "")
     return env
 
 
@@ -292,9 +267,6 @@ class PtySession:
 
     @staticmethod
     def has_history():
-        if uses_codex():
-            d = os.path.join(codex_home(), "sessions")
-            return os.path.isdir(d) and bool(os.listdir(d))
         home = os.environ.get("AICO_CLAUDE_HOME", "/home/aico")
         return bool(glob.glob(os.path.join(home, ".claude", "projects", SRC.replace("/", "-"), "*.jsonl")))
 
@@ -307,25 +279,18 @@ class PtySession:
                 return
             master, slave = os.openpty()
             self._size(master, cols, rows)
+            args = [os.environ.get("AICO_CLAUDE_BIN", "claude"), "--dangerously-skip-permissions", "--append-system-prompt", rules()]
             resumed = self.has_history()
-            if uses_codex():
-                args = [os.environ.get("AICO_CODEX_BIN", "codex"), "--dangerously-bypass-approvals-and-sandbox"]
-                if resumed:
-                    args += ["resume", "--last"]  # pick the last conversation back up
-                env = codex_env()
-            else:
-                args = [os.environ.get("AICO_CLAUDE_BIN", "claude"), "--dangerously-skip-permissions", "--append-system-prompt", rules()]
-                if resumed:
-                    args.append("--continue")  # pick the last conversation back up
-                if os.environ.get("AICO_CLAUDE_MODEL"):
-                    args += ["--model", os.environ["AICO_CLAUDE_MODEL"]]
-                env = cli_env()
+            if resumed:
+                args.append("--continue")  # pick the last conversation back up
+            if os.environ.get("AICO_CLAUDE_MODEL"):
+                args += ["--model", os.environ["AICO_CLAUDE_MODEL"]]
 
             def controlling_tty():
                 os.setsid()
                 fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 
-            self.proc = subprocess.Popen(args, cwd=SRC, env=env, stdin=slave, stdout=slave, stderr=slave, preexec_fn=controlling_tty, close_fds=True)
+            self.proc = subprocess.Popen(args, cwd=SRC, env=cli_env(), stdin=slave, stdout=slave, stderr=slave, preexec_fn=controlling_tty, close_fds=True)
             os.close(slave)
             self.master = master
             self.backlog = bytearray()
@@ -368,9 +333,9 @@ class PtySession:
                 for q in list(self.clients):
                     q.put(data)
         note = (
-            "\r\n\x1b[2m[Claude CLI đã tự tắt vì không ai dùng (tiết kiệm RAM) — gõ phím bất kỳ để mở lại, cuộc trò chuyện được giữ nguyên]\x1b[0m\r\n"
+            "\r\n\x1b[2m[CLI đã tự tắt vì không ai dùng (tiết kiệm RAM) — gõ phím bất kỳ để mở lại, cuộc trò chuyện được giữ nguyên]\x1b[0m\r\n"
             if self.idle_closed
-            else "\r\n\x1b[2m[Claude CLI đã thoát — gõ phím bất kỳ để mở lại]\x1b[0m\r\n"
+            else "\r\n\x1b[2m[CLI đã thoát — gõ phím bất kỳ để mở lại]\x1b[0m\r\n"
         ).encode()
         with self.lock:
             for q in list(self.clients):
@@ -462,7 +427,7 @@ pre{background:#111;border:1px solid var(--line);border-radius:6px;padding:8px;w
 @media (max-width:600px){header .hide-s{display:none}html,body{font-size:13px}}
 </style></head><body>
 <header><b>🛟 Cứu hộ</b><span id="pill" class="pill">…</span><span class="grow"></span>
-<div class="tabs"><button id="t1" aria-selected="true">Claude CLI</button><button id="t2" aria-selected="false">Tình trạng</button></div>
+<div class="tabs"><button id="t1" aria-selected="true">Terminal</button><button id="t2" aria-selected="false">Tình trạng</button></div>
 <a class="btn hide-s" href="/">Trang chính</a></header>
 <main><div id="tw" style="display:flex;flex-direction:column;flex:1;min-height:0"><div id="stage"><div id="term"></div><button id="jump" type="button" hidden>↓ Xuống cuối</button></div>
 <input id="imgf" type="file" multiple hidden>
@@ -470,7 +435,7 @@ pre{background:#111;border:1px solid var(--line);border-radius:6px;padding:8px;w
 <div class="line" id="line" hidden><button id="imgb" type="button" class="imgbtn">Tệp</button><input id="li" placeholder="Gõ tin nhắn (có dấu) rồi Gửi" enterkeyhint="send"><button id="lb">Gửi</button></div></div>
 <section id="st"><div id="sum" class="dim">Đang kiểm tra…</div>
 <div class="row"><button id="re">🔄 Khởi động lại hệ thống chính</button><button id="rb">⏪ Quay về bản trước</button><a class="btn" href="/">← Trang chính</a></div>
-<p class="dim">Bản lỗi bị đẩy lên? Bấm "Quay về bản trước" để chạy lại ngay, rồi nhắn Khôi ở tab Claude CLI xem log và sửa.</p>
+<p class="dim">Bản lỗi bị đẩy lên? Bấm "Quay về bản trước" để chạy lại ngay, rồi nhắn Khôi ở tab Terminal xem log và sửa.</p>
 <details open><summary>Log hệ thống chính</summary><pre id="logs"></pre></details><details><summary>Commit gần nhất</summary><pre id="commits"></pre></details></section></main>
 <script src="static/xterm.js"></script><script src="static/addon-fit.js"></script>
 <script>
@@ -617,7 +582,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             PTY.ensure(cols, rows)
         except Exception as e:  # noqa: BLE001
-            out(1, f"\r\nKhông mở được Claude CLI: {e}\r\n".encode())
+            out(1, f"\r\nKhông mở được CLI: {e}\r\n".encode())
             return
         PTY.resize(cols, rows)
         qq, snapshot = PTY.attach()
