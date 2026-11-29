@@ -61,6 +61,21 @@ interface XoayStatus {
   interval_secs?: number;
   min_interval_secs?: number;
   max_concurrent_per_exit?: number;
+  reuse_old_ips?: boolean;
+  max_old_ip_pool?: number;
+  old_ip_tunnels_per_ip?: number;
+  pinned_old_ips?: Array<{
+    ip: string;
+    idle: number;
+    in_flight: number;
+    ttl_left_secs: number;
+    age_secs: number;
+    ok: number;
+    ka_hits: number;
+  }>;
+  pinned_old_ip_count?: number;
+  pinned_old_tunnel_count?: number;
+  pinned_old_hits?: number;
   current_proxy?: string;
   exit_ip?: string | null;
   latency_ms?: number | null;
@@ -258,6 +273,8 @@ function XoaySection() {
   const [forceEffort, setForceEffort] = useState(false);
   const [maxConc, setMaxConc] = useState(4);
   const [intervalSecs, setIntervalSecs] = useState(1800);
+  const [reuseOldIps, setReuseOldIps] = useState(true);
+  const [maxOldIpPool, setMaxOldIpPool] = useState(4);
   const logBoxRef = useRef<HTMLDivElement>(null);
 
   const syncForm = useCallback((d: XoayStatus) => {
@@ -267,6 +284,8 @@ function XoaySection() {
     if (d.force_reasoning_effort !== undefined) setForceEffort(Boolean(d.force_reasoning_effort));
     if (d.max_concurrent_per_exit !== undefined) setMaxConc(d.max_concurrent_per_exit || 4);
     if (d.interval_secs !== undefined) setIntervalSecs(d.interval_secs || 1800);
+    if (d.reuse_old_ips !== undefined) setReuseOldIps(Boolean(d.reuse_old_ips));
+    if (d.max_old_ip_pool !== undefined) setMaxOldIpPool(d.max_old_ip_pool || 4);
   }, []);
 
   const fetchStatus = useCallback(
@@ -323,6 +342,8 @@ function XoaySection() {
         force_reasoning_effort: forceEffort,
         max_concurrent_per_exit: Math.max(1, Math.min(12, Number(maxConc) || 4)),
         interval_secs: Math.max(60, Math.min(86400, Number(intervalSecs) || 1800)),
+        reuse_old_ips: reuseOldIps,
+        max_old_ip_pool: Math.max(1, Math.min(8, Number(maxOldIpPool) || 4)),
       };
       if (overrideRunning !== undefined) payload.running = overrideRunning;
       const d = await api<XoayStatus>("POST", "/api/xoay/config", payload);
@@ -450,6 +471,22 @@ function XoaySection() {
                   Luồng: <b>{st.in_flight ?? 0}/{st.max_concurrent_per_exit ?? 4}</b>
                   {(st.queued ?? 0) > 0 ? ` (+${st.queued})` : ""}
                 </span>
+                {st.reuse_old_ips && (
+                  <span
+                    title={
+                      st.pinned_old_ips?.length
+                        ? `IP cũ đang chạy song song (${fmt(st.pinned_old_hits ?? 0)} lượt): ` +
+                          st.pinned_old_ips.map((p) => `${p.ip} (${p.idle + p.in_flight}t, còn ${fmtSecs(p.ttl_left_secs)})`).join(" · ")
+                        : "Chế độ giữ IP cũ đang bật — tự gom IP cũ mỗi khi xoay"
+                    }
+                  >
+                    IP cũ:{" "}
+                    <b className={(st.pinned_old_ip_count ?? 0) > 0 ? "ok" : ""}>
+                      {st.pinned_old_ip_count ?? 0}/{st.max_old_ip_pool ?? 4}
+                      {(st.pinned_old_tunnel_count ?? 0) > 0 ? ` (${st.pinned_old_tunnel_count}t)` : ""}
+                    </b>
+                  </span>
+                )}
                 {Boolean(st.api_expires_in) && <span>Hạn IP: {fmtSecs(st.api_expires_in)}</span>}
                 {Boolean(st.next_rotate_in) && <span>Xoay kế: {fmtSecs(st.next_rotate_in)}</span>}
               </div>
@@ -567,6 +604,39 @@ function XoaySection() {
                           }}
                         />
                       </label>
+                    </div>
+
+                    <div className="row between wrap gap6">
+                      <label
+                        className="row small"
+                        title="Giữ tunnel TLS của IP cũ chạy song song với IP mới (phù hợp 5StarsProxy). Tắt đi nếu đổi sang nhà cung cấp proxy khác."
+                      >
+                        <input
+                          type="checkbox"
+                          checked={reuseOldIps}
+                          onChange={(e) => {
+                            setReuseOldIps(e.target.checked);
+                            setDirty(true);
+                          }}
+                        />
+                        <span>Giữ IP cũ (5StarsProxy)</span>
+                      </label>
+                      {reuseOldIps && (
+                        <label className="row small" title="Số lượng IP cũ tối đa giữ song song (1–8)">
+                          <span>Tối đa</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={8}
+                            style={{ width: 54 }}
+                            value={maxOldIpPool}
+                            onChange={(e) => {
+                              setMaxOldIpPool(Math.max(1, Math.min(8, Number(e.target.value) || 4)));
+                              setDirty(true);
+                            }}
+                          />
+                        </label>
+                      )}
                     </div>
 
                     <div className="row between">
