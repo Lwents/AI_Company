@@ -46,7 +46,10 @@ export function displayModel(id?: string): string {
     variant = main.slice(hash + 1).trim();
     main = main.slice(0, hash).trim();
   }
-  const shouldMask = /^(opencode|oc)\//i.test(main) || /-free\b/i.test(main);
+  const shouldMask =
+    /^(opencode|oc)\//i.test(main) ||
+    /-free\b/i.test(main) ||
+    /^(deepseek|glm|kimi|nemotron|big-pickle|beam|flint|hy4|iceman|mimo|seaglass|tidepool|cat-jam)\b/i.test(main);
   if (!shouldMask) {
     return variant ? `${main} (${variant})` : main;
   }

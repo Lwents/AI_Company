@@ -252,7 +252,7 @@ function XoaySection() {
 
   // Local editable form fields (synced once from server or after save, never clobbered mid-edit).
   const [dirty, setDirty] = useState(false);
-  const [model, setModel] = useState("opencode/deepseek-v4.1-flash-free");
+  const [model, setModel] = useState("deepseek-v4.1-flash");
   const [forceModel, setForceModel] = useState(true);
   const [effort, setEffort] = useState("low");
   const [forceEffort, setForceEffort] = useState(false);
