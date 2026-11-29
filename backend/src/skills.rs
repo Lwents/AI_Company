@@ -330,8 +330,14 @@ mod tests {
         let cfg = library_config(&root);
         for (role, phases) in cfg["roles"].as_object().unwrap() {
             let r: Role = serde_json::from_value(serde_json::json!(role)).unwrap();
+            let every: Vec<&str> = phases["*"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
             for (phase, list) in phases.as_object().unwrap() {
-                assert_eq!(library_for(&root, r, phase).len(), list.as_array().unwrap().len(), "{role}/{phase}: skill thiếu trên đĩa");
+                // A phase also gets the role's "*" skills.
+                let mut want: Vec<&str> = list.as_array().unwrap().iter().filter_map(|x| x.as_str()).collect();
+                want.extend(every.iter().copied());
+                want.sort_unstable();
+                want.dedup();
+                assert_eq!(library_for(&root, r, phase).len(), want.len(), "{role}/{phase}: skill thiếu trên đĩa");
                 for n in list.as_array().unwrap() {
                     assert!(cfg["skills"][n.as_str().unwrap()].is_string(), "thiếu mô tả tiếng Việt: {n}");
                 }

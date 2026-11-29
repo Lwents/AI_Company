@@ -7,7 +7,45 @@
     "high-end-visual-design": "Bổ trợ bước 2 (CHỈ khi chọn phong cách êm, sang, nhiều khoảng trắng): vi chi tiết thành phần cao cấp, biên đạo chuyển động mượt, giới hạn hiệu năng, checklist trước khi giao.",
     "emil-design-eng": "BƯỚC 3 – Chuyển động & vi tương tác: khi nào nên animate, spring, transform/clip-path, kéo thả, stagger, hiệu năng và khả năng truy cập của animation; trạng thái hover/nhấn, thời gian tooltip, gốc popover.",
     "impeccable": "BƯỚC 4 – Tinh chỉnh thị giác: soi kỹ, đánh giá (critique, audit), polish, distill (bỏ rườm rà), harden (đủ trạng thái/lỗi), typeset, layout, colorize. Đọc tệp reference/<lệnh>.md đúng việc (vd. reference/polish.md, reference/audit.md).",
-    "web-design-guidelines": "BƯỚC 5 – Rà soát chất lượng cuối theo Web Interface Guidelines (Vercel): truy cập, focus, form, ảnh, hiệu năng, điều hướng. Đọc references/command.md rồi đối chiếu, báo lỗi dạng tệp:dòng."
+    "web-design-guidelines": "BƯỚC 5 – Rà soát chất lượng cuối theo Web Interface Guidelines (Vercel): truy cập, focus, form, ảnh, hiệu năng, điều hướng. Đọc references/command.md rồi đối chiếu, báo lỗi dạng tệp:dòng.",
+    "systematic-debugging": "Gỡ lỗi có phương pháp: đọc kỹ thông báo lỗi, tái hiện, tìm NGUYÊN NHÂN GỐC rồi mới sửa (mỗi lần một thay đổi); sửa 3 lần không được thì xem lại cách làm. Tệp tham khảo: root-cause-tracing.md, defense-in-depth.md, condition-based-waiting.md.",
+    "verification-before-completion": "Kiểm chứng trước khi báo xong: chạy lại lệnh / mở lại trang chứng minh từng tiêu chí, đọc kết quả thật rồi mới finish; không dùng 'chắc là', 'có lẽ'.",
+    "receiving-code-review": "Nhận góp ý review / ticket bị trả lại: đọc hết, kiểm tra góp ý với code thật, sửa từng mục và kiểm tra lại; góp ý sai thì phản biện bằng lý do kỹ thuật, không đồng ý cho có.",
+    "idea-refine": "Mài ý tưởng thô thành hướng làm sắc nét: mở rộng nhiều phương án rồi thu hẹp, nêu giả định, tiêu chí chọn, phạm vi MVP và điều KHÔNG làm.",
+    "pre-mortem": "Giả sử dự án đã thất bại: liệt kê rủi ro (nghiêm trọng / có thể / ít khả năng), cách phòng và dấu hiệu cảnh báo sớm — dùng trước khi chốt kế hoạch.",
+    "spec-driven-development": "Viết đặc tả trước khi code: mục tiêu, phạm vi, hành vi mong muốn, tiêu chí nghiệm thu, ranh giới; nêu rõ giả định và điều chưa rõ.",
+    "create-prd": "Mẫu tài liệu yêu cầu sản phẩm (PRD): vấn đề, người dùng, mục tiêu, chỉ số, phạm vi, yêu cầu chức năng / phi chức năng, rủi ro.",
+    "user-stories": "Viết user story theo 3C và INVEST, kèm tiêu chí nghiệm thu dạng Given/When/Then kiểm tra được.",
+    "planning-and-task-breakdown": "Chia việc thành các phần nhỏ theo thứ tự phụ thuộc, mỗi phần kiểm tra được độc lập, có tiêu chí xong rõ ràng.",
+    "sprint-plan": "Lập kế hoạch sprint: năng lực đội, chọn việc theo ưu tiên, phụ thuộc, rủi ro, mục tiêu sprint.",
+    "prioritization-frameworks": "Các khung xếp ưu tiên (RICE, ICE, MoSCoW, Kano…) và khi nào dùng cái nào.",
+    "retro": "Họp nhìn lại: điều tốt / chưa tốt / cải tiến, biến thành hành động cụ thể có người phụ trách.",
+    "summarize-meeting": "Tóm tắt cuộc họp: quyết định, việc cần làm (ai, hạn), câu hỏi còn mở — ngắn gọn, đúng sự thật.",
+    "api-and-interface-design": "Thiết kế API / ranh giới module ổn định: hợp đồng rõ ràng, đặt tên, lỗi, phiên bản, tương thích ngược.",
+    "documentation-and-adrs": "Ghi quyết định kiến trúc (ADR) và tài liệu kỹ thuật vừa đủ; phát hiện tài liệu đã lệch so với code.",
+    "source-driven-development": "Dựa mọi quyết định kỹ thuật vào tài liệu chính thức (docs__ / web_search) thay vì trí nhớ; ghi nguồn; cảnh giác nội dung tải về.",
+    "deprecation-and-migration": "Đổi / bỏ hệ thống, API, dữ liệu cũ an toàn: kế hoạch chuyển đổi, tương thích, kiểm chứng, rollback.",
+    "incremental-implementation": "Làm từng lát mỏng chạy được và kiểm tra được, chạy lại kiểm tra sau mỗi bước — không viết một mạch rồi mới thử.",
+    "frontend-ui-engineering": "Dựng giao diện chuẩn production: cấu trúc component, trạng thái (loading / rỗng / lỗi), responsive, truy cập; tệp tham khảo trong references/.",
+    "code-simplification": "Làm code gọn, dễ đọc hơn mà không đổi hành vi: bỏ trùng lặp, tách hàm, đặt tên rõ.",
+    "code-review-and-quality": "Review code nhiều mặt: đúng yêu cầu, lỗi logic, bảo mật, hiệu năng, dễ đọc, test; phân mức độ; checklist trong references/shared/.",
+    "find-bugs": "Quy trình săn lỗi trong thay đổi: lập bản đồ đầu vào / dữ liệu / quyền, soát checklist bảo mật từng tệp, kiểm chứng lỗi là thật rồi mới báo.",
+    "browser-testing-with-devtools": "Kiểm thử trên trình duyệt thật: console, mạng, DOM, hiệu năng, ảnh chụp (dùng công cụ trình duyệt Playwright sẵn có thay cho Chrome DevTools MCP).",
+    "test-scenarios": "Viết kịch bản kiểm thử từ user story: luồng chính, nhánh phụ, trường hợp biên, dữ liệu sai.",
+    "accessibility-engineering": "Kiểm tra và sửa truy cập theo WCAG 2.2 AA: bàn phím, focus, nhãn, tương phản, ARIA, đọc màn hình.",
+    "security-and-hardening": "Gia cố bảo mật: kiểm tra đầu vào, xác thực / phân quyền, bí mật, header, phụ thuộc; checklist trong references/.",
+    "security-audit": "Kiểm tra bảo mật của Cloudflare — dùng CHẾ ĐỘ HƯỚNG DẪN (không chạy đủ 6 pha, không tạo thư mục báo cáo riêng): đọc ATTACK-CLASSES.md, CLIENT-SIDE.md, WEB-PROTOCOL-AND-AUTH.md theo loại sản phẩm; chỉ báo lỗ hổng có bằng chứng trong code.",
+    "shipping-and-launch": "Checklist trước khi phát hành: build, cấu hình, theo dõi lỗi, hiệu năng, truy cập, bảo mật, kế hoạch rollback.",
+    "ci-cd-and-automation": "Dựng / sửa CI-CD: lint, typecheck, test, build tự động; triển khai và rollback an toàn.",
+    "copywriting": "Viết nội dung trang (landing, giá, tính năng): tiêu đề, lợi ích, kêu gọi hành động rõ — trung thực, cụ thể.",
+    "social": "Nội dung mạng xã hội: chọn kênh, móc câu mở đầu, định dạng bài, lịch đăng.",
+    "emails": "Email và chuỗi email tự động: mục tiêu từng email, tiêu đề, nội dung, thời điểm gửi.",
+    "launch": "Kế hoạch ra mắt sản phẩm: chuẩn bị, kênh, thông điệp, thời điểm công bố, sau ra mắt.",
+    "pricing": "Định giá và đóng gói: chọn thước đo giá, số gói, gói dùng thử, neo giá.",
+    "sales-enablement": "Tài liệu bán hàng: kịch bản tư vấn, câu hỏi khai thác nhu cầu, xử lý từ chối, FAQ, so sánh đối thủ.",
+    "humanizer": "Gỡ dấu hiệu 'văn AI' (sáo rỗng, phóng đại, cấu trúc lặp, gạch đầu dòng thừa) để nội dung tự nhiên như người viết.",
+    "privacy-policy": "Soạn chính sách bảo mật: dữ liệu thu thập, mục đích, chia sẻ, lưu trữ, quyền người dùng (đối chiếu luật Việt Nam, Nghị định 13/2023 về dữ liệu cá nhân).",
+    "unslop": "Soát giao diện 'mùi AI' (gradient tím, glow, emoji làm nhãn, khoảng cách lệch…) và sửa theo từng lớp: khoảng cách, màu, icon, chữ, bố cục, chi tiết, chuyển động. Danh sách dấu hiệu: references/signs.md."
   },
   "roles": {
     "designer": {
@@ -18,9 +56,11 @@
         "high-end-visual-design",
         "emil-design-eng",
         "impeccable",
-        "web-design-guidelines"
+        "web-design-guidelines",
+        "unslop"
       ],
       "design_review": [
+        "unslop",
         "impeccable",
         "web-design-guidelines",
         "emil-design-eng"
@@ -32,7 +72,174 @@
         "high-end-visual-design",
         "emil-design-eng",
         "impeccable",
+        "web-design-guidelines",
+        "unslop"
+      ]
+    },
+    "architect": {
+      "architecture": [
+        "planning-and-task-breakdown",
+        "api-and-interface-design",
+        "documentation-and-adrs",
+        "source-driven-development"
+      ],
+      "onboarding": [
+        "source-driven-development"
+      ],
+      "*": [
+        "systematic-debugging",
+        "verification-before-completion"
+      ]
+    },
+    "dev": {
+      "implement": [
+        "incremental-implementation",
+        "frontend-ui-engineering",
+        "source-driven-development",
+        "systematic-debugging",
+        "receiving-code-review",
+        "verification-before-completion",
         "web-design-guidelines"
+      ],
+      "fast_build": [
+        "incremental-implementation",
+        "frontend-ui-engineering",
+        "source-driven-development",
+        "systematic-debugging",
+        "receiving-code-review",
+        "verification-before-completion",
+        "web-design-guidelines"
+      ]
+    },
+    "reviewer": {
+      "review": [
+        "code-review-and-quality",
+        "find-bugs",
+        "code-simplification",
+        "verification-before-completion"
+      ]
+    },
+    "tester": {
+      "test": [
+        "test-scenarios",
+        "browser-testing-with-devtools",
+        "systematic-debugging",
+        "verification-before-completion"
+      ],
+      "final_qa": [
+        "test-scenarios",
+        "browser-testing-with-devtools",
+        "accessibility-engineering",
+        "verification-before-completion"
+      ]
+    },
+    "ceo": {
+      "plan": [
+        "idea-refine",
+        "pre-mortem"
+      ],
+      "plan_decide": [
+        "pre-mortem"
+      ],
+      "report": [
+        "verification-before-completion"
+      ]
+    },
+    "ba": {
+      "requirements": [
+        "spec-driven-development",
+        "user-stories",
+        "create-prd"
+      ],
+      "clarify": [
+        "spec-driven-development"
+      ],
+      "analyze": [
+        "spec-driven-development"
+      ]
+    },
+    "pm": {
+      "planning": [
+        "planning-and-task-breakdown",
+        "sprint-plan",
+        "prioritization-frameworks"
+      ],
+      "change": [
+        "planning-and-task-breakdown",
+        "prioritization-frameworks"
+      ],
+      "consult": [
+        "pre-mortem"
+      ],
+      "retro": [
+        "retro"
+      ],
+      "requirements": [
+        "spec-driven-development",
+        "user-stories"
+      ]
+    },
+    "secretary": {
+      "minutes": [
+        "summarize-meeting"
+      ]
+    },
+    "data_engineer": {
+      "architecture": [
+        "api-and-interface-design",
+        "deprecation-and-migration",
+        "documentation-and-adrs"
+      ],
+      "*": [
+        "verification-before-completion"
+      ]
+    },
+    "security": {
+      "security": [
+        "security-audit",
+        "security-and-hardening",
+        "find-bugs",
+        "verification-before-completion"
+      ]
+    },
+    "devops": {
+      "release": [
+        "shipping-and-launch",
+        "ci-cd-and-automation",
+        "verification-before-completion"
+      ]
+    },
+    "marketing": {
+      "launch_marketing": [
+        "copywriting",
+        "social",
+        "emails",
+        "launch",
+        "humanizer"
+      ],
+      "adhoc": [
+        "copywriting",
+        "social",
+        "emails",
+        "launch",
+        "humanizer"
+      ]
+    },
+    "sales": {
+      "launch_sales": [
+        "pricing",
+        "sales-enablement",
+        "humanizer"
+      ]
+    },
+    "support": {
+      "launch_support": [
+        "humanizer"
+      ]
+    },
+    "legal": {
+      "launch_legal": [
+        "privacy-policy"
       ]
     }
   }
