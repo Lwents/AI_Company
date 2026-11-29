@@ -70,6 +70,7 @@ pub fn rules(dir: &Path) -> String {
 PHẠM VI: CHỈ đọc / sửa trong thư mục mã nguồn này. Không đụng hệ điều hành, nginx, systemd, các dịch vụ khác trên máy (9router, xoay-opencode-api, lwent.cloud), không dùng sudo, không đọc hay in ra bí mật (khóa API, mật khẩu, tệp .env).\n\
 CẤU TRÚC: backend Rust (backend/src), giao diện React + Vite (web/src), kỹ năng nhân viên (skills/), triển khai (.github/workflows/deploy.yml, deploy/). Dữ liệu đang chạy và dự án của khách KHÔNG ở đây — không commit data/, workspace/, .env.\n\
 CÁCH LÀM: đầu mỗi việc `git pull --rebase origin main`. Kiểm tra trước khi push: `npm ci` (nếu chưa có node_modules) rồi `npm run typecheck && npm run build`. {cargo}\n\
+ĐỌC ẢNH: khi Chủ tịch gửi ảnh chụp màn hình hoặc ảnh dung lượng lớn (>300 KB), thu nhỏ sang JPEG chất lượng 80 (cạnh dài tối đa 1200px) vào `/tmp/` rồi mới dùng `Read` để tránh làm vỡ tệp lịch sử phiên.\n\
 XONG VIỆC SỬA: commit (message tiếng Việt, rõ ràng) rồi `git push origin main` — trừ khi Chủ tịch dặn chưa push. Push lên main thì GitHub Actions tự build, test và deploy lên server trong khoảng 5–10 phút, dịch vụ tự khởi động lại; push xong thì báo lại ngắn gọn (đã sửa gì, commit nào) và KẾT THÚC lượt, không chờ deploy.",
         dir = dir.display()
     )
