@@ -89,6 +89,32 @@ fn load_session(store: &S) -> Option<String> {
     Some(sid)
 }
 
+/// The request being worked on. Left behind when the run was cut off (the server restarted under it — e.g.
+/// a deploy after a push), so the next request knows the CLI session ends with an unfinished turn.
+fn inflight_file(store: &S) -> PathBuf {
+    store.data_dir.join("maintainer.inflight")
+}
+
+/// The prompt handed to the CLI. The session is resumed, so it also holds earlier requests (some with
+/// image / file paths) and maybe an unfinished one: pin the model to THIS message, otherwise it went back
+/// to an older request ("let me look at the image") and repeated work the chairman never asked for again.
+fn prompt(text: &str, interrupted: Option<&str>) -> String {
+    let mut p = String::new();
+    if let Some(old) = interrupted {
+        p.push_str(&format!(
+            "[Ghi chú hệ thống: lượt trước của em bị NGẮT GIỮA CHỪNG vì máy chủ khởi động lại (yêu cầu khi đó: «{}»). KHÔNG tự làm lại hay trả lời lại yêu cầu cũ đó; nếu cần thì chỉ nhắc một câu rằng việc cũ chưa xong.]
+",
+            short(old, 200)
+        ));
+    }
+    p.push_str("[Ghi chú hệ thống: chỉ xử lý TIN NHẮN MỚI dưới đây, không trả lời lại các tin cũ trong phiên. Tệp / ảnh chỉ tính khi đường dẫn nằm ngay trong tin nhắn này.]
+
+Tin nhắn của Chủ tịch:
+");
+    p.push_str(text);
+    p
+}
+
 fn save_session(store: &S, id: Option<&str>) {
     let _ = std::fs::write(session_file(store), json!({ "session": id.unwrap_or("") }).to_string());
 }
@@ -346,7 +372,16 @@ async fn run(store: &S, emp: &Employee, pid: Option<&str>, dir: &Path, text: &st
     }
     store.set_runtime(&emp.id, EmpStatus::Working, "Claude CLI đang đọc yêu cầu", None, None);
     let session = load_session(store);
-    let mut child = command(dir, text, session.as_deref(), emp).spawn().map_err(|e| format!("Không chạy được Claude CLI: {e}"))?;
+    let marker = inflight_file(store);
+    let interrupted = std::fs::read_to_string(&marker).ok().filter(|_| session.is_some());
+    if let Some(old) = &interrupted {
+        say(&format!("ℹ️ Lần trước em bị ngắt giữa chừng do máy chủ khởi động lại (đang làm: «{}»). Em làm yêu cầu mới này; việc cũ cần làm tiếp thì anh/chị nhắn lại nhé.", short(old, 120)));
+    }
+    let _ = std::fs::write(&marker, text);
+    let mut child = command(dir, &prompt(text, interrupted.as_deref()), session.as_deref(), emp).spawn().map_err(|e| {
+        let _ = std::fs::remove_file(&marker);
+        format!("Không chạy được Claude CLI: {e}")
+    })?;
     let busy = store.data_dir.join("maintainer.busy");
     let _ = std::fs::write(&busy, child.id().unwrap_or(0).to_string());
     let stop = CancellationToken::new();
@@ -423,6 +458,8 @@ async fn run(store: &S, emp: &Employee, pid: Option<&str>, dir: &Path, text: &st
     }
     *current().lock().unwrap() = None;
     let _ = std::fs::remove_file(&busy);
+    // Reached only while this server is alive: the turn ended (done, stopped or failed), it was not cut off.
+    let _ = std::fs::remove_file(&marker);
     if stopped.is_some() {
         let _ = child.kill().await;
     }
@@ -458,6 +495,16 @@ async fn run(store: &S, emp: &Employee, pid: Option<&str>, dir: &Path, text: &st
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prompt_pins_the_new_message() {
+        let p = super::prompt("sửa nút đăng nhập", None);
+        assert!(p.ends_with("Tin nhắn của Chủ tịch:
+sửa nút đăng nhập"));
+        assert!(!p.contains("NGẮT"));
+        let p = super::prompt("xin chào", Some("xem ảnh /data/uploads/chat/a.png"));
+        assert!(p.contains("NGẮT GIỮA CHỪNG") && p.contains("xem ảnh") && p.ends_with("xin chào"));
+    }
 
     #[test]
     fn labels_cli_actions() {
