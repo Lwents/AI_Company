@@ -306,7 +306,7 @@ fn script(store: &S, req: &LlmRequest<'_>) -> Option<(String, Vec<ToolCall>)> {
             (s(""), vec![call("write_file", json!({ "path": "docs/ARCHITECTURE.md", "content": "# Kiến trúc\n\nHTML + CSS + JavaScript thuần, không build. Tệp: index.html, style.css, app.js.\n" }))]),
             (s(""), vec![call("finish", json!({ "summary": "Chọn HTML/CSS/JS thuần, không cần build." }))]),
         ],
-        "implement" => {
+        "implement" | "fast_build" => {
             let persist_done = store.with(|st| {
                 st.tickets.iter().any(|t| t.title.to_lowercase().contains("localstorage") && t.status == TicketStatus::Done)
             });

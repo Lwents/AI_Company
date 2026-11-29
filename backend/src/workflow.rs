@@ -6,7 +6,7 @@
 //! At kickoff the department heads discuss the CEO's draft for `settings.meeting_rounds` rounds before the CEO decides.
 //!
 //! The process scales with the project's size (`Project.mode`), like a real company:
-//! - "fast" (S): one engineer builds it, an automatic browser check, a Tester tries it.
+//! - "fast" (S): the Designer makes one quick design, one Dev builds it, an automatic browser check, a Tester tries it.
 //! - "standard" (M): ~7 people; CEO plan without a vote, short requirements, design options, short
 //!   architecture, Dev ⇄ Reviewer ⇄ Tester per ticket, ONE final QA, the browser gate, the report.
 //! - "full" (L): everything above plus the debate and vote, sprint planning, constitution, data design,
@@ -83,7 +83,7 @@ pub fn assign_team(store: &S, pid: &str) -> Vec<String> {
     let mode = store.project(pid).map(|p| p.mode).unwrap_or_default();
     // Who works on a project of this size (None = every role).
     let (keep, max_devs): (Option<&[Role]>, usize) = match mode.as_str() {
-        "fast" => (Some(&[Role::Ceo, Role::Architect, Role::Dev, Role::Tester]), 1),
+        "fast" => (Some(&[Role::Ceo, Role::Designer, Role::Dev, Role::Tester]), 1),
         "full" => (None, usize::MAX),
         _ => (Some(&[Role::Ceo, Role::Pm, Role::Designer, Role::Architect, Role::Dev, Role::Reviewer, Role::Tester]), 2),
     };
@@ -255,7 +255,7 @@ async fn run_project(store: &S, pid: &str, cancel: &CancellationToken) -> Result
             Phase::Plan => {
                 if decide_mode(store, &p) == "fast" {
                     fast_plan(store, &p)?;
-                    Phase::Build
+                    if fast_needs_design(store, &p) { Phase::Design } else { Phase::Build }
                 } else if is_revision(store, &p) {
                     // A change request: impact analysis on the existing backlog, then only the affected steps.
                     let scope = phase_change(store, &p, cancel).await?;
@@ -279,6 +279,10 @@ async fn run_project(store: &S, pid: &str, cancel: &CancellationToken) -> Result
             Phase::Planning => {
                 phase_planning(store, &p, cancel).await?;
                 Phase::Design
+            }
+            Phase::Design if is_fast(&p) => {
+                fast_design(store, &p, cancel).await?;
+                Phase::Build
             }
             Phase::Design => {
                 phase_design(store, &p, cancel).await?;
@@ -1492,9 +1496,33 @@ async fn release_standard(store: &S, p: &Project, cancel: &CancellationToken) ->
     ship_gate(store, p, cancel).await
 }
 
-/// Who builds a small project alone: the Tech Lead (strongest model), else a Dev.
+/// Who codes a small project: a Dev (the Tech Lead only when the company has no Dev).
 fn fast_builder(store: &S) -> Option<Employee> {
-    first(store, &[Role::Architect, Role::Dev])
+    first(store, &[Role::Dev, Role::Architect])
+}
+
+/// A small project gets a quick design from the Designer before coding: only on its first run,
+/// when the team has a Designer and there is no design yet.
+fn fast_needs_design(store: &S, p: &Project) -> bool {
+    p.feedback.is_empty() && first(store, &[Role::Designer]).is_some() && !store.dir_of(p).join("design").join("tokens.css").is_file()
+}
+
+/// The Designer's quick design for a small project: one direction, no options, no approval round.
+async fn fast_design(store: &S, p: &Project, cancel: &CancellationToken) -> Result<(), String> {
+    let Some(designer) = first(store, &[Role::Designer]) else { return Ok(()) };
+    if let Some(ceo) = first(store, &[Role::Ceo]) {
+        handoff(store, &p.id, &ceo.id, &designer.id, "Chế độ làm nhanh: em thiết kế nhanh một hướng giao diện để Dev dựng ngay.");
+    }
+    let preview = crate::config::preview_url(&p.id);
+    let task = format!(
+        "CHẾ ĐỘ LÀM NHANH — thiết kế nhanh giao diện cho yêu cầu của khách (Chủ tịch):\n{}\n\nKhông họp, không làm nhiều phương án, không chờ duyệt: chọn MỘT hướng thị giác riêng đúng chủ đề theo kỹ năng Designer và Thư viện kỹ năng (đọc design-taste-frontend và frontend-design trước), tránh kiểu đại trà (gradient tím-xanh, lưới thẻ bo tròn đổ bóng, emoji làm icon). Bàn giao cho Dev:\n- docs/DESIGN.md NGẮN (1 trang): hướng thị giác và lý do, hệ màu (hex, tương phản đạt WCAG AA), font hỗ trợ tiếng Việt, thang cỡ chữ / khoảng cách, bố cục desktop và điện thoại, chuyển động, các trạng thái quan trọng.\n- design/tokens.css: toàn bộ biến CSS (nguồn duy nhất cho Dev).\n- design/mockup.html: bản mẫu tĩnh tự chứa (import ./tokens.css) của màn hình chính, nội dung thật (không lorem ipsum).\nMở {preview}design/mockup.html bằng trình duyệt, chụp màn hình ở 1280px và 375px, tự soi như Designer khó tính (read_skill impeccable) và sửa tới khi đẹp thật sự. KHÔNG viết code chức năng của sản phẩm — đó là việc của Dev. Xong gọi finish với tóm tắt hướng thiết kế cho Dev.",
+        p.request
+    );
+    agent::run(store, Job { employee_id: designer.id.clone(), project_id: p.id.clone(), phase: "design", ticket_id: None, case_id: None, task }, cancel).await?;
+    if let Some(builder) = fast_builder(store) {
+        handoff(store, &p.id, &designer.id, &builder.id, "Thiết kế xong: docs/DESIGN.md, design/tokens.css, design/mockup.html — em dựng đúng theo bản này nhé.");
+    }
+    Ok(())
 }
 
 /// The project's size: the chairman's choice ("fast" / "standard" / "full"); a new project without one is medium.
@@ -1506,15 +1534,16 @@ fn decide_mode(store: &S, p: &Project) -> String {
     }
     if p.mode == "fast" && p.feedback.is_empty() && store.tickets_of(&p.id).is_empty() {
         let who = fast_builder(store).map(|e| format!("{} ({})", e.name, crate::config::role_label(e.role))).unwrap_or_else(|| "một kỹ sư".into());
+        let design = first(store, &[Role::Designer]).map(|d| format!("{} (Designer) thiết kế nhanh một hướng giao diện, ", d.name)).unwrap_or_default();
         let from = first(store, &[Role::Ceo]).map(|e| e.id).unwrap_or_else(|| "system".into());
-        store.post_message(Some(&p.id), &from, "chairman", format!("⚡ Làm theo CHẾ ĐỘ NHANH: {who} làm liền một mạch từ đầu đến cuối, máy tự kiểm tra trên trình duyệt rồi Tester dùng thử như người dùng — không họp, không đặc tả dài."), "chat");
+        store.post_message(Some(&p.id), &from, "chairman", format!("⚡ Làm theo CHẾ ĐỘ NHANH: {design}{who} code liền một mạch, máy tự kiểm tra trên trình duyệt rồi Tester dùng thử như người dùng — không họp, không đặc tả dài."), "chat");
     }
     p.mode.clone()
 }
 
 /// The fast lane's single piece of work: the whole request (or this round of changes) as one ticket.
 fn fast_plan(store: &S, p: &Project) -> Result<(), String> {
-    let builder = fast_builder(store).ok_or("Công ty cần ít nhất 1 Tech Lead hoặc Dev đang làm việc")?;
+    let builder = fast_builder(store).ok_or("Công ty cần ít nhất 1 Dev (hoặc Tech Lead) đang làm việc")?;
     let open = store.tickets_of(&p.id).iter().any(|t| !matches!(t.status, TicketStatus::Done | TicketStatus::Blocked | TicketStatus::Cancelled));
     if !open {
         let (title, description) = match p.feedback.last() {
@@ -1549,7 +1578,7 @@ fn fast_plan(store: &S, p: &Project) -> Result<(), String> {
             updated_at: now_ms(),
         });
     }
-    if let Some(ceo) = first(store, &[Role::Ceo]).filter(|c| c.id != builder.id) {
+    if let Some(ceo) = first(store, &[Role::Ceo]).filter(|c| c.id != builder.id && !fast_needs_design(store, p)) {
         handoff(store, &p.id, &ceo.id, &builder.id, "Chế độ làm nhanh: em làm trọn sản phẩm theo yêu cầu của khách, xong bàn giao Tester dùng thử.");
     }
     Ok(())
@@ -1557,7 +1586,7 @@ fn fast_plan(store: &S, p: &Project) -> Result<(), String> {
 
 /// One engineer works through the open tickets (the product, then fixes found by the checks).
 async fn fast_build(store: &S, p: &Project, cancel: &CancellationToken) -> Result<(), String> {
-    let builder = fast_builder(store).ok_or("Công ty cần ít nhất 1 Tech Lead hoặc Dev đang làm việc")?;
+    let builder = fast_builder(store).ok_or("Công ty cần ít nhất 1 Dev (hoặc Tech Lead) đang làm việc")?;
     for t in store.tickets_of(&p.id) {
         if t.status == TicketStatus::InProgress {
             store.update_ticket(&t.id, |t| t.status = TicketStatus::Todo);
@@ -1586,7 +1615,7 @@ async fn fast_build(store: &S, p: &Project, cancel: &CancellationToken) -> Resul
 
 fn fast_build_task(pid: &str) -> String {
     format!(
-        "\nCHẾ ĐỘ LÀM NHANH: bạn làm MỘT MÌNH trọn việc này từ đầu đến cuối như kỹ sư senior của công ty hàng đầu — không có họp, không có đặc tả / kiến trúc dài, ĐỪNG viết tài liệu thừa.\n1. Đọc nhanh thư mục dự án (list_files). Chọn công nghệ ĐƠN GIẢN NHẤT đáp ứng yêu cầu (ưu tiên HTML/CSS/JS thuần; chỉ dùng Vite / framework khi thật cần), cấu trúc thư mục gọn.\n2. Viết code chạy được ngay; giao diện đẹp, hiện đại, dễ dùng (tự thiết kế; cần tham khảo thì web_search; tài nguyên chuẩn như icon / quân cờ / cờ thì tải bản gốc bằng download_file, không tự vẽ).\n3. Mở bản xem thử {} bằng trình duyệt ở 1280px và 375px, bấm thử mọi chức năng, xem console, chụp màn hình tự soi; sửa tới khi chạy đúng và đẹp.\n4. README.md ngắn: sản phẩm là gì, cách mở / chạy.\nXong gọi finish.{HANDOFF_FORMAT}",
+        "\nCHẾ ĐỘ LÀM NHANH: bạn code trọn việc này từ đầu đến cuối như kỹ sư senior của công ty hàng đầu — không có họp, không có đặc tả / kiến trúc dài, ĐỪNG viết tài liệu thừa.\n1. Đọc nhanh thư mục dự án (list_files). Chọn công nghệ ĐƠN GIẢN NHẤT đáp ứng yêu cầu (ưu tiên HTML/CSS/JS thuần; chỉ dùng Vite / framework khi thật cần), cấu trúc thư mục gọn.\n2. Nếu Designer đã bàn giao thiết kế (docs/DESIGN.md, design/tokens.css, design/mockup.html): đọc kỹ và dựng ĐÚNG theo đó — dùng lại biến trong tokens.css, giữ đúng chữ, màu, bố cục, khoảng cách, chuyển động; không tự đổi hướng thiết kế. Nếu chưa có thiết kế: giữ giao diện gọn gàng, nhất quán, dễ đọc. Tài nguyên chuẩn như icon / quân cờ / cờ thì tải bản gốc bằng download_file, không tự vẽ.\n3. Viết code chạy được ngay; tuân thủ web-design-guidelines (truy cập bàn phím, focus, nhãn, tương phản, prefers-reduced-motion).\n4. Mở bản xem thử {} bằng trình duyệt ở 1280px và 375px, bấm thử mọi chức năng, xem console, chụp màn hình và SO VỚI design/mockup.html (nếu có): lệch chữ / màu / khoảng cách / bố cục, tràn ngang, lỗi; gặp lỗi thì gỡ có phương pháp (systematic-debugging); sửa tới khi chạy đúng và giống thiết kế.\n5. README.md ngắn: sản phẩm là gì, cách mở / chạy.\nTrước khi finish, kiểm chứng lại từng tiêu chí bằng kết quả thật (verification-before-completion).{HANDOFF_FORMAT}",
         crate::config::preview_url(pid)
     )
 }
@@ -1735,7 +1764,10 @@ async fn process_ticket(store: &S, pid: &str, dev_id: &str, tid: &str, mut start
                     ticket_brief(&t)
                 )
             };
-            let r = match agent::run(store, Job { employee_id: dev_id.into(), project_id: pid.into(), phase: "implement", ticket_id: Some(tid.into()), case_id: None, task }, cancel).await {
+            // The fast lane's builder also designs: its own phase brings the Designer playbook, the design
+            // skill library and the browser (see agent::run, skills/library.json, mcp.json).
+            let phase = if fast { "fast_build" } else { "implement" };
+            let r = match agent::run(store, Job { employee_id: dev_id.into(), project_id: pid.into(), phase, ticket_id: Some(tid.into()), case_id: None, task }, cancel).await {
                 Ok(r) => r,
                 Err(e) if agent::is_refusal_err(&e) => {
                     block_ticket_refusal(store, pid, tid, &t.key, &t.title, "Dev", &e);

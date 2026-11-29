@@ -21,7 +21,7 @@ const ENTRY_SEP: &str = "\n---\n";
 pub fn wants_briefing(phase: &str) -> bool {
     matches!(
         phase,
-        "implement" | "review" | "test" | "release" | "final_qa" | "design_review" | "security" | "documentation" | "report" | "architecture"
+        "implement" | "fast_build" | "review" | "test" | "release" | "final_qa" | "design_review" | "security" | "documentation" | "report" | "architecture"
     )
 }
 

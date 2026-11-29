@@ -4,7 +4,7 @@
       "command": "npx",
       "args": ["-y", "@playwright/mcp@0.0.84", "--browser", "msedge", "--headless", "--isolated", "--viewport-size", "1280,800", "--image-responses", "allow"],
       "argsLinux": ["-y", "@playwright/mcp@0.0.84", "--browser", "chromium", "--headless", "--isolated", "--no-sandbox", "--viewport-size", "1280,800", "--image-responses", "allow"],
-      "roles": ["pm", "designer", "dev", "reviewer", "tester", "devops", "security"],
+      "roles": ["pm", "designer", "architect", "dev", "reviewer", "tester", "devops", "security"],
       "exclude": ["browser_run_code_unsafe", "browser_file_upload"],
       "hint": "Trình duyệt thật (github.com/microsoft/playwright-mcp). Mở bản xem thử, bấm / gõ như người dùng, browser_snapshot để đọc trang, browser_take_screenshot để XEM giao diện, browser_resize để thử cỡ điện thoại (375x812), browser_console_messages để xem lỗi JS."
     },

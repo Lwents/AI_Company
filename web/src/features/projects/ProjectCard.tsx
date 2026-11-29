@@ -11,7 +11,7 @@ const SKIPS: Record<string, string[]> = {
   standard: ["planning"],
 };
 const SIZE_PILL: Record<string, [string, string]> = {
-  fast: ["⚡ Nhỏ", "Cỡ nhỏ: một kỹ sư làm liền một mạch, không họp / đặc tả / nhiều mẫu thiết kế"],
+  fast: ["⚡ Nhỏ", "Cỡ nhỏ: Designer thiết kế nhanh một hướng, Dev code liền một mạch, không họp / đặc tả / nhiều mẫu thiết kế"],
   standard: ["👥 Vừa", "Cỡ vừa: nhóm ~7 người, tài liệu ngắn, một lần kiểm định cuối"],
   full: ["🏢 Lớn", "Cỡ lớn: đủ quy trình công ty"],
 };

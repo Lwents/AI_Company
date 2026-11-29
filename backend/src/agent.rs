@@ -581,7 +581,8 @@ async fn run_job(store: &S, job: Job, model: Option<&str>, cancel: &Cancellation
     system.push_str(&crate::skills::for_employee_with_settings(&root, &emp, &settings_snapshot));
     // Skill library (design guides etc.): listed by name, read in full on demand with read_skill.
     let library = crate::skills::library_prompt(&root, emp.role, job.phase);
-    if !library.is_empty() && !crate::mcp::light_phase(job.phase) {
+    // Quick votes and the standup stay lean; every other step (planning, minutes, retro…) may read its skills.
+    if !library.is_empty() && !matches!(job.phase, "meeting_opinion" | "meeting_ballot" | "meeting_vote" | "standup") {
         system.push_str(&library);
         tools.push(crate::tools::read_skill_tool());
     }
@@ -733,7 +734,7 @@ async fn run_job(store: &S, job: Job, model: Option<&str>, cancel: &Cancellation
                             if job.phase == "review" { "approve_code / request_changes" } else { "pass_ticket / fail_ticket" }
                         ));
                     }
-                    if job.phase == "implement" {
+                    if matches!(job.phase, "implement" | "fast_build") {
                         return Err(format!("{} không gọi finish sau nhiều lần nhắc", emp.name));
                     }
                     // The model keeps answering in prose on non-code phases; accept that as the summary.
