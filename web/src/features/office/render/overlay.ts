@@ -1,4 +1,5 @@
 import type { CompanyState, EmpStatus } from "@/api/types";
+import { displayModel } from "@/shared/format";
 import { ROLE_LABEL } from "@/shared/labels";
 import type { Layout } from "../layout";
 import { FONT, U, type Actor, type Scene } from "../engine/scene";
@@ -93,7 +94,7 @@ export function compose(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, s
         ctx,
         s.x,
         s.y,
-        [`${e.name} · ${ROLE_LABEL[e.role]}`, e.provider === "mock" ? "Mock (giả lập)" : e.model, rt?.note || (hit.leaving ? "Đang rời công ty" : "Đang rảnh"), ...(proj ? [`Dự án: ${proj}`] : [])],
+        [`${e.name} · ${ROLE_LABEL[e.role]}`, e.provider === "mock" ? "Mock (giả lập)" : displayModel(e.model), rt?.note || (hit.leaving ? "Đang rời công ty" : "Đang rảnh"), ...(proj ? [`Dự án: ${proj}`] : [])],
         fs,
       );
     } else {

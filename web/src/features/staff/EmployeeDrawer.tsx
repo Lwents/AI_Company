@@ -2,7 +2,7 @@ import { useStore } from "@/store";
 import { plain } from "@/shared/Markdown";
 import { Avatar } from "@/shared/Avatar";
 import { ROLE_LABEL, STATUS_LABEL } from "@/shared/labels";
-import { time, usd } from "@/shared/format";
+import { displayModel, time, usd } from "@/shared/format";
 import "./staff.css";
 
 export function EmployeeDrawer() {
@@ -20,7 +20,7 @@ export function EmployeeDrawer() {
           <div>
             <b>{e.name}</b> <span className="muted">· {ROLE_LABEL[e.role]}</span>
             <div className="small muted">
-              {e.provider === "mock" ? "Mock (giả lập)" : `${e.provider} · ${e.model}`} · {u ? `${u.calls} lượt · ${usd(u.costUsd)}` : "chưa làm việc"}
+              {e.provider === "mock" ? "Mock (giả lập)" : `${e.provider} · ${displayModel(e.model)}`} · {u ? `${u.calls} lượt · ${usd(u.costUsd)}` : "chưa làm việc"}
             </div>
           </div>
         </div>

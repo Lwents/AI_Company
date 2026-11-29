@@ -4,7 +4,7 @@ import { api } from "@/api/http";
 import { useStore } from "@/store";
 import { confirmDialog } from "@/shared/ui/Dialog";
 import { CLAUDE_MODELS, PROVIDER_ENV, PROVIDER_LABEL, ROLES, ROLE_LABEL, STATUS_LABEL } from "@/shared/labels";
-import { num, usd } from "@/shared/format";
+import { displayModel, num, usd } from "@/shared/format";
 import type { Employee, ProviderId, Role } from "@/api/types";
 
 const PROVIDERS = Object.keys(PROVIDER_LABEL) as ProviderId[];
@@ -132,7 +132,7 @@ export function EmployeeCard({ e, open, onToggle }: { e: Employee; open: boolean
           <div>
             <b>{e.name}</b> <span className="muted">· {ROLE_LABEL[e.role]}</span>{" "}
             {hasSkill && <span className="pill green">Skill</span>}
-            <div className="small muted">{e.provider === "mock" ? "Mock" : `${PROVIDER_LABEL[e.provider].split(" ")[0]} · ${e.model}`}</div>
+            <div className="small muted">{e.provider === "mock" ? "Mock" : `${PROVIDER_LABEL[e.provider].split(" ")[0]} · ${displayModel(e.model)}`}</div>
           </div>
         </div>
         <div className="right small">

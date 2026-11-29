@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/api/http";
+import { displayModel, sanitizeProxyLog } from "@/shared/format";
 import "./resources.css";
 
 interface Account {
@@ -239,8 +240,6 @@ function fmtSecs(s?: number): string {
   return mm ? `${h}g${mm}p` : `${h}g`;
 }
 
-const shortModel = (m?: string) => (m || "").replace(/^opencode\//, "");
-
 function XoaySection() {
   const [st, setSt] = useState<XoayStatus | null>(null);
   const [open, setOpen] = useState(false);
@@ -363,7 +362,7 @@ function XoaySection() {
   const logs = st?.logs ?? [];
   const pillCls = st?.error ? "red" : st?.rotating ? "amber" : st?.running ? "green" : "red";
   const pillTxt = st?.error ? "Lỗi" : st?.rotating ? "Đang xoay…" : st?.running ? "Đang chạy" : "Đang dừng";
-  const cfgSummary = `${shortModel(st?.selected_model || model)} · ${st?.reasoning_effort || "auto"}`;
+  const cfgSummary = `${displayModel(st?.selected_model || model)} · ${st?.reasoning_effort || "auto"}`;
 
   const toggleOpen = () => {
     setOpen((v) => {
@@ -381,7 +380,7 @@ function XoaySection() {
         onClick={toggleOpen}
         onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && toggleOpen()}
       >
-        <h3 className="xoay-title clip">Xoay OpenCode Proxy</h3>
+        <h3 className="xoay-title clip">Xoay Proxy</h3>
         {st && <span className={`pill ${pillCls}`}>{pillTxt}</span>}
         {st && !st.error && (
           <span className="xoay-ok-badge" title={`${fmt(st.requests_ok ?? 0)} request thành công`}>
@@ -471,7 +470,7 @@ function XoaySection() {
                 {showCfg && (
                   <div className="form xoay-form">
                     <label>
-                      Model OpenCode
+                      Model
                       <div className="row gap4">
                         <select
                           value={model}
@@ -482,7 +481,7 @@ function XoaySection() {
                         >
                           {models.map((m) => (
                             <option key={m} value={m}>
-                              {shortModel(m)}
+                              {displayModel(m)}
                             </option>
                           ))}
                         </select>
@@ -491,7 +490,7 @@ function XoaySection() {
                           className="ghost small"
                           onClick={() => runAction("refresh-models", "Đã tải danh sách model")}
                           disabled={Boolean(busy)}
-                          title="Tải lại danh sách model miễn phí"
+                          title="Tải lại danh sách model"
                         >
                           ↻
                         </button>
@@ -609,7 +608,7 @@ function XoaySection() {
                           {l.ts ? new Date(l.ts).toLocaleTimeString("vi-VN", { hour12: false }) : l.at}
                         </span>{" "}
                         <span className={`xoay-lvl ${l.level}`}>[{l.level.toUpperCase()}]</span>{" "}
-                        <span>{l.msg}</span>
+                        <span>{sanitizeProxyLog(l.msg)}</span>
                       </div>
                     ))}
                   </div>
