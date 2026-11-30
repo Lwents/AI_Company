@@ -242,5 +242,77 @@
         "privacy-policy"
       ]
     }
+  },
+  "_comment_preload": "'preload' nạp SẴN toàn văn 1–2 kỹ năng cốt lõi của bước vào lời nhắc (không chờ nhân viên tự read_skill). Chỉ ghi kỹ năng ngắn và đã có trong 'roles' của đúng vai / bước; tổng tối đa ~16 nghìn ký tự mỗi bước.",
+  "preload": {
+    "dev": {
+      "implement": [
+        "incremental-implementation",
+        "verification-before-completion"
+      ],
+      "fast_build": [
+        "incremental-implementation",
+        "verification-before-completion"
+      ]
+    },
+    "tester": {
+      "test": [
+        "test-scenarios",
+        "verification-before-completion"
+      ],
+      "final_qa": [
+        "test-scenarios",
+        "verification-before-completion"
+      ]
+    },
+    "reviewer": {
+      "review": [
+        "find-bugs",
+        "verification-before-completion"
+      ]
+    },
+    "architect": {
+      "architecture": [
+        "planning-and-task-breakdown"
+      ]
+    },
+    "designer": {
+      "design": [
+        "frontend-design"
+      ],
+      "design_review": [
+        "web-design-guidelines"
+      ]
+    },
+    "security": {
+      "security": [
+        "find-bugs"
+      ]
+    },
+    "devops": {
+      "release": [
+        "shipping-and-launch"
+      ]
+    },
+    "pm": {
+      "planning": [
+        "sprint-plan"
+      ]
+    },
+    "ba": {
+      "requirements": [
+        "user-stories"
+      ]
+    },
+    "ceo": {
+      "plan": [
+        "pre-mortem"
+      ]
+    },
+    "secretary": {
+      "minutes": [
+        "summarize-meeting"
+      ]
+    }
   }
 }

@@ -582,15 +582,22 @@ async fn run_job(store: &S, job: Job, model: Option<&str>, cancel: &Cancellation
     // Skill library (design guides etc.): listed by name, read in full on demand with read_skill.
     let library = crate::skills::library_prompt(&root, emp.role, job.phase);
     // Quick votes and the standup stay lean; every other step (planning, minutes, retro…) may read its skills.
+    let mut preload = String::new();
     if !library.is_empty() && !matches!(job.phase, "meeting_opinion" | "meeting_ballot" | "meeting_vote" | "standup") {
         system.push_str(&library);
         tools.push(crate::tools::read_skill_tool());
+        // The step's core skills in full: applied for sure, not only when the employee chooses to read them.
+        preload = crate::skills::preload_prompt(&root, emp.role, job.phase);
     }
     // Product roles drive their own Claude CLI (own session per project, company tools over MCP).
     if crate::cli_agent::wants_cli(&emp, job.phase) {
         let has_library = tools.iter().any(|t| t.name == "read_skill");
+        // The CLI's system prompt goes on the command line (limited on Windows): the core skills ride with the task.
+        let mut job = job;
+        job.task.push_str(&preload);
         return crate::cli_agent::run(store, &job, &emp, &project, &dir, &system, has_library, model, cancel).await;
     }
+    system.push_str(&preload);
     let mcp_overrides = store.with(|s| s.settings.mcp.clone());
     let mut mcp = if emp.provider == ProviderId::Mock {
         None
