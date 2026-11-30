@@ -3,6 +3,42 @@ import type { ScreenEvent } from "@/api/types";
 
 type Cli = Extract<ScreenEvent, { app: "cli" }>;
 type Tool = Extract<Cli, { kind: "tool" }>;
+type Line = Cli;
+
+const shortLines = (text: string, n: number): [string[], number] => {
+  const rows = text.replace(/\s+$/, "").split("\n");
+  return [rows.slice(0, n).map((r) => (r.length > 200 ? r.slice(0, 200) + "…" : r)), Math.max(0, rows.length - n)];
+};
+
+/**
+ * Employees working through the API have no CLI of their own: their screen events (files read /
+ * written, commands, pages, thoughts) are drawn as the same terminal, under an "Agent (API)" banner.
+ */
+export function asCliLines(events: ScreenEvent[], model: string, cwd: string): Line[] {
+  const base = { app: "cli" as const };
+  const out: Line[] = [{ ...base, ts: events[0]?.ts ?? 0, kind: "start", model, cwd, resume: false, text: "", agent: "Agent (API)" }];
+  events.forEach((e, i) => {
+    const id = `s${i}`;
+    const ts = e.ts;
+    if (e.app === "cli") out.push(e);
+    else if (e.app === "note") out.push({ ...base, ts, kind: "text", text: e.text });
+    else if (e.app === "code") {
+      const title = e.op === "read" ? "Read" : e.op === "edit" ? "Update" : "Write";
+      out.push({ ...base, ts, kind: "tool", id, title, arg: e.path });
+      const n = e.content.split("\n").length;
+      const msg = e.op === "read" ? `Read ${e.to && e.from ? e.to - e.from + 1 : n} lines` : e.op === "edit" ? `Updated ${e.path}` : `Wrote ${n} lines to ${e.path}`;
+      out.push({ ...base, ts, kind: "out", id, ok: true, lines: [msg], more: 0 });
+    } else if (e.app === "terminal") {
+      out.push({ ...base, ts, kind: "tool", id, title: "Bash", arg: e.command.replace(/\s+/g, " ").slice(0, 200) });
+      const [lines, more] = shortLines(e.output.trim() || "(No content)", 6);
+      out.push({ ...base, ts, kind: "out", id, ok: e.ok, lines, more });
+    } else if (e.app === "browser") {
+      out.push({ ...base, ts, kind: "tool", id, title: `browser - ${e.action}`, arg: e.url ?? "" });
+      out.push({ ...base, ts, kind: "out", id, ok: true, lines: [e.title ? `Trang: ${e.title}` : e.image ? "[Ảnh chụp màn hình]" : "Xong"], more: 0 });
+    }
+  });
+  return out;
+}
 
 const SPIN = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
 const PROMPT_LINES = 6;
@@ -122,7 +158,7 @@ function ToolLine({ l, st }: { l: Tool; st: "run" | "ok" | "err" }) {
 }
 
 /** The employee's Claude CLI, as it looks in their terminal. */
-export function ClaudeCli({ lines, busy, projectName }: { lines: Cli[]; busy: string | null; projectName: string }) {
+export function ClaudeCli({ lines, busy, projectName, idle }: { lines: Cli[]; busy: string | null; projectName: string; idle?: string }) {
   const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const [tick, setTick] = useState(0);
@@ -175,7 +211,7 @@ export function ClaudeCli({ lines, busy, projectName }: { lines: Cli[]; busy: st
                     <Pet working={running && i === lastStart} />
                     <div>
                       <div>
-                        <span className="cli-star">✻</span> Claude Code {l.resume ? <span className="cli-dim">· tiếp tục phiên cũ</span> : null}
+                        <span className="cli-star">✻</span> {l.agent ?? "Claude Code"} {l.resume ? <span className="cli-dim">· tiếp tục phiên cũ</span> : null}
                       </div>
                       <div className="cli-dim">model: {l.model}</div>
                       <div className="cli-dim cli-cwd" title={l.cwd}>
@@ -184,7 +220,7 @@ export function ClaudeCli({ lines, busy, projectName }: { lines: Cli[]; busy: st
                       </div>
                     </div>
                   </div>
-                  <Prompt text={l.text} />
+                  {l.text && <Prompt text={l.text} />}
                 </div>
               );
             case "text":
@@ -219,7 +255,7 @@ export function ClaudeCli({ lines, busy, projectName }: { lines: Cli[]; busy: st
       </div>
       <div className="cli-input">
         <span className="cli-caret">&gt;</span>
-        <span className="cli-dim">{running ? "" : "Chờ việc mới từ công ty…"}</span>
+        <span className="cli-dim">{running ? "" : idle ?? "Chờ việc mới từ công ty…"}</span>
       </div>
       <div className="cli-status cli-dim">
         <span>⏵⏵ bypass permissions on</span>

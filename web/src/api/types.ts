@@ -299,7 +299,15 @@ export type ScreenEvent = { ts: number; projectId?: string } & (
 
 /** One line of an employee's Claude CLI terminal. */
 export type CliLine =
-  | { kind: "start"; model: string; cwd: string; resume: boolean; text: string }
+  | {
+      kind: "start";
+      model: string;
+      cwd: string;
+      resume: boolean;
+      text: string;
+      /** Shown instead of "Claude Code" when the employee works through the API. */
+      agent?: string;
+    }
   | { kind: "text"; text: string }
   | {
       kind: "tool";

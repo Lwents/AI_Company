@@ -5,19 +5,15 @@ import { Avatar } from "@/shared/Avatar";
 import { ROLE_LABEL, STATUS_LABEL } from "@/shared/labels";
 import type { ScreenEvent } from "@/api/types";
 import { ChatPopup } from "@/features/office/Interact";
-import { VSCode } from "./VSCode";
 import { Browser } from "./Browser";
-import { ClaudeCli } from "./ClaudeCli";
+import { ClaudeCli, asCliLines } from "./ClaudeCli";
 import "./screen.css";
 import "./cli.css";
-import "./vscode.css";
 import "./browser.css";
 
-type Code = Extract<ScreenEvent, { app: "code" }>;
-type Term = Extract<ScreenEvent, { app: "terminal" }>;
 type Web = Extract<ScreenEvent, { app: "browser" }>;
 type Cli = Extract<ScreenEvent, { app: "cli" }>;
-type App = "code" | "browser" | "cli";
+type App = "browser" | "cli";
 
 /** Recent screen events of one employee: loaded once, then kept live. */
 function useScreen(empId: string) {
@@ -110,7 +106,16 @@ export function ScreenView() {
         )}
         <div className="screen-body">
           <div className="monitor">
-            <Desktop key={id} events={events} busy={rt && rt.status !== "idle" ? rt.note || STATUS_LABEL[rt.status] : null} empId={id} empName={emp.name} projectId={projectId} projectName={project?.slug ?? "du-an"} />
+            <Desktop
+              key={id}
+              events={events}
+              busy={rt && rt.status !== "idle" ? rt.note || STATUS_LABEL[rt.status] : null}
+              empId={id}
+              empName={emp.name}
+              model={emp.model}
+              projectId={projectId}
+              projectName={project?.slug ?? "du-an"}
+            />
           </div>
           {chatOpen && (
             <div className="screen-chat">
@@ -123,15 +128,29 @@ export function ScreenView() {
   );
 }
 
-function Desktop({ events, busy, empId, empName, projectId, projectName }: { events: ScreenEvent[]; busy: string | null; empId: string; empName: string; projectId: string | null; projectName: string }) {
-  const codes = events.filter((e): e is Code => e.app === "code");
-  const terms = events.filter((e): e is Term => e.app === "terminal");
+function Desktop({
+  events,
+  busy,
+  empId,
+  empName,
+  model,
+  projectId,
+  projectName,
+}: {
+  events: ScreenEvent[];
+  busy: string | null;
+  empId: string;
+  empName: string;
+  model: string;
+  projectId: string | null;
+  projectName: string;
+}) {
   const webs = events.filter((e): e is Web => e.app === "browser");
-  const clis = events.filter((e): e is Cli => e.app === "cli");
-  // Employees working in their Claude CLI: the screen shows that terminal instead of an editor.
-  const usesCli = clis.length > 0;
+  const own = events.filter((e): e is Cli => e.app === "cli");
+  // Everyone's screen is a terminal: the Claude CLI itself, or the API employee's steps drawn the same way.
+  const lines = own.length > 0 ? own : asCliLines(events, model, `~/${projectName}`);
   const latest = [...events].reverse().find((e) => e.app !== "note");
-  const auto: App = latest?.app === "browser" ? "browser" : usesCli ? "cli" : "code";
+  const auto: App = latest?.app === "browser" && own.length === 0 ? "browser" : "cli";
   const [pinned, setPinned] = useState<App | null>(null);
   const app = pinned ?? auto;
   const [now, setNow] = useState(() => new Date());
@@ -143,32 +162,18 @@ function Desktop({ events, busy, empId, empName, projectId, projectName }: { eve
   return (
     <div className="desktop">
       <div className="desk-area">
-        {events.length === 0 && !pinned ? (
-          <div className="desk-idle">
-            <div className="desk-logo">AI</div>
-            <p>{busy ? `${empName}: ${busy}` : `Máy của ${empName} đang chờ việc.`}</p>
-            <p className="small">Màn hình sẽ hiện Claude CLI (hoặc code, lệnh, trang web) ngay khi {empName} bắt đầu thao tác.</p>
-          </div>
-        ) : app === "cli" ? (
-          <ClaudeCli lines={clis} busy={busy} projectName={projectName} />
-        ) : app === "code" ? (
-          <VSCode codes={codes} terms={terms} projectId={projectId} projectName={projectName} />
+        {app === "cli" ? (
+          <ClaudeCli lines={lines} busy={busy} projectName={projectName} idle={events.length === 0 ? `${empName} đang chờ việc…` : undefined} />
         ) : (
           <Browser webs={webs} empId={empId} empName={empName} projectId={projectId} />
         )}
       </div>
       <div className="taskbar">
         <span className="tb-start">AI</span>
-        {usesCli ? (
-          <button className={app === "cli" ? "on" : ""} onClick={() => setPinned("cli")} title="Claude CLI đang chạy">
-            {">_"} Claude CLI
-          </button>
-        ) : (
-          <button className={app === "code" ? "on" : ""} onClick={() => setPinned("code")} title="Trình soạn code + terminal">
-            {"</>"} Code
-          </button>
-        )}
-        {(!usesCli || webs.length > 0) && (
+        <button className={app === "cli" ? "on" : ""} onClick={() => setPinned("cli")} title="Terminal đang chạy">
+          {">_"} {own.length > 0 ? "Claude CLI" : "Terminal"}
+        </button>
+        {webs.length > 0 && (
           <button className={app === "browser" ? "on" : ""} onClick={() => setPinned("browser")} title="Trình duyệt">
             🌐 Trình duyệt
           </button>
