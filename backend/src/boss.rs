@@ -87,10 +87,6 @@ pub async fn act(store: &S, cmd: Option<Value>, screen_width: Option<u32>) -> Re
         }
         None => {}
     }
-    // A click may start loading a new page: give it a moment before the picture.
-    if !did.is_empty() {
-        tokio::time::sleep(Duration::from_millis(700)).await;
-    }
     let shot = live.m.call("browser__browser_take_screenshot", &json!({ "type": "jpeg" })).await;
     if let Some(rel) = shot.text.split("path: '").nth(1).and_then(|s| s.split('\'').next()) {
         if let Ok(f) = crate::tools::safe_path(&live.dir, &rel.replace("\\\\", "/").replace('\\', "/")) {

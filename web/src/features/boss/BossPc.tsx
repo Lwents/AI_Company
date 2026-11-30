@@ -26,32 +26,50 @@ function ServerBrowser({ active }: { active: boolean }) {
   const [addr, setAddr] = useState<string | null>(null);
   const [typing, setTyping] = useState("");
   const [closed, setClosed] = useState(false);
-  const chain = useRef<Promise<void>>(Promise.resolve());
   const imgRef = useRef<HTMLImageElement>(null);
   const wheel = useRef({ dy: 0, timer: 0 });
   const keys = useRef({ text: "", timer: 0 });
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  const [ripple, setRipple] = useState<{ x: number; y: number; k: number } | null>(null);
 
+  type Cmd = Record<string, unknown>;
+  const inFlight = useRef(false);
+  /** At most one command waits while another runs: repeated clicks don't pile up into a long queue. */
+  const next = useRef<Cmd | null>(null);
   const later = useRef(0);
-  /** Commands run one after another; each answers with the new picture of the page. */
-  const send = (cmd: Record<string, unknown>) => {
-    // Pages often keep drawing after they load: look again shortly after the last command.
+  const run = async (cmd: Cmd) => {
+    inFlight.current = true;
+    setBusy(true);
+    setErr("");
+    try {
+      // The page is laid out for this screen: phone-sized on a phone.
+      const p = await api<Page>("POST", "/api/boss/browser", { ...cmd, screen: window.innerWidth });
+      setPage(p);
+      setClosed(false);
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+    const n = next.current;
+    next.current = null;
+    if (n) return run(n);
+    inFlight.current = false;
+    setBusy(false);
+  };
+  /** Merges what waits: words typed add up, scrolls add up, otherwise the latest wins. */
+  const merge = (a: Cmd | null, b: Cmd): Cmd => {
+    if (a?.kind === "type" && b.kind === "type") return { kind: "type", text: `${a.text}${b.text}` };
+    if (a?.kind === "scroll" && b.kind === "scroll") return { kind: "scroll", dy: (a.dy as number) + (b.dy as number) };
+    if (!b.kind && a) return a;
+    return b;
+  };
+  const send = (cmd: Cmd) => {
+    // Pages often keep drawing after they load: look again a bit after a click / new page / Enter.
     clearTimeout(later.current);
-    if (cmd.kind) later.current = window.setTimeout(() => send({}), 1800);
-    chain.current = chain.current.then(async () => {
-      setBusy(true);
-      setErr("");
-      try {
-        // The page is laid out for this screen: phone-sized on a phone.
-        const p = await api<Page>("POST", "/api/boss/browser", { ...cmd, screen: window.innerWidth });
-        setPage(p);
-        setClosed(false);
-      } catch (e) {
-        setErr((e as Error).message);
-      } finally {
-        setBusy(false);
-      }
-    });
+    if (cmd.kind === "click" || cmd.kind === "goto" || cmd.kind === "back" || cmd.kind === "key") {
+      later.current = window.setTimeout(() => send({}), 1500);
+    }
+    if (inFlight.current) next.current = merge(next.current, cmd);
+    else void run(cmd);
   };
   // Started only when the chairman opens it.
   const started = useRef(false);
@@ -148,6 +166,8 @@ function ServerBrowser({ active }: { active: boolean }) {
                 send({ kind: "scroll", dy: Math.round((d.y - e.clientY) * k) });
               } else {
                 const p = toPage(e.clientX, e.clientY);
+                const r = imgRef.current.getBoundingClientRect();
+                setRipple({ x: e.clientX - r.left, y: e.clientY - r.top, k: Date.now() });
                 send({ kind: "click", x: p.x, y: p.y, full: false });
               }
             }}
@@ -167,6 +187,8 @@ function ServerBrowser({ active }: { active: boolean }) {
             }}
           >
             <img ref={imgRef} src={page.image} alt={`Trang ${page.title}`} draggable={false} />
+            {ripple && <span key={ripple.k} className="ripple" style={{ left: ripple.x, top: ripple.y }} />}
+            {busy && <span className="boss-loading" aria-hidden />}
           </div>
         ) : (
           <div className="desk-idle">
@@ -178,7 +200,7 @@ function ServerBrowser({ active }: { active: boolean }) {
                 </button>
               </>
             ) : busy ? (
-              "Đang mở trình duyệt trên máy chủ…"
+              "Đang khởi động trình duyệt trên máy chủ (lần đầu mất khoảng 10 giây)…"
             ) : (
               err || "…"
             )}

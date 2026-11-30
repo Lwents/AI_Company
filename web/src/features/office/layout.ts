@@ -172,15 +172,14 @@ export function buildLayout(staff: Employee[]): Layout {
         pinnedTag: true,
       },
       {
-        // The monitor on the chairman's desk.
+        // The chairman's desk and its monitor: an easy target to click / tap.
         id: "chairman-pc",
         kind: "pc",
         label: "Máy tính",
-        x: w(60),
-        y: w(44),
-        w: w(18),
-        h: w(14),
-        pinnedTag: true,
+        x: w(36),
+        y: w(42),
+        w: w(42),
+        h: w(28),
       },
       {
         id: "ceo-bookshelf",

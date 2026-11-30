@@ -60,3 +60,19 @@
 @media (max-width: 760px) {
   .taskbar .boss-power { margin-left: auto; }
 }
+/* A thin moving bar on the page while the server works on the last click. */
+.boss-browser .page-live { position: relative; }
+.boss-loading {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 3px;
+  width: 30%;
+  background: #4f8cff;
+  animation: boss-load 1s ease-in-out infinite;
+  pointer-events: none;
+}
+@keyframes boss-load { from { left: -30%; } to { left: 100%; } }
+@media (prefers-reduced-motion: reduce) {
+  .boss-loading { animation: none; width: 100%; opacity: 0.6; }
+}
