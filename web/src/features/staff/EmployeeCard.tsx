@@ -198,10 +198,9 @@ export function EmployeeCard({ e, open, onToggle }: { e: Employee; open: boolean
           </label>
           <label>
             Cách làm việc
-            <select value={(draft.engine as string) === "codex" ? "cli" : draft.engine ?? ""} onChange={(ev) => set("engine", ev.target.value as Employee["engine"])}>
+            <select value={["codex", "opencode"].includes(draft.engine as string) ? "cli" : draft.engine ?? ""} onChange={(ev) => set("engine", ev.target.value as Employee["engine"])}>
               <option value="">Tự động (Designer, Dev, Tech Lead, Reviewer, Tester, DevOps, Security dùng Claude CLI)</option>
               <option value="cli">Claude CLI: tự cầm CLI, nhớ phiên theo dự án, hỏi được đồng nghiệp</option>
-              <option value="opencode">OpenCode: tự cầm CLI, nhớ phiên theo dự án, hỏi được đồng nghiệp</option>
               <option value="api">Gọi API (cách cũ)</option>
             </select>
           </label>

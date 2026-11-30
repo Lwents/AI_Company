@@ -37,8 +37,8 @@ export interface Employee {
   /** "" = guess from the name. */
   gender?: "" | "male" | "female";
   enabled: boolean;
-  /** How they work: "" = automatic (product roles use Claude CLI), "cli" (Claude CLI), "opencode" or "api". */
-  engine?: "" | "cli" | "opencode" | "api";
+  /** How they work: "" = automatic (product roles use Claude CLI), "cli" (Claude CLI) or "api". */
+  engine?: "" | "cli" | "api";
 }
 
 export type EmpStatus = "idle" | "thinking" | "working" | "meeting" | "waiting" | "blocked";

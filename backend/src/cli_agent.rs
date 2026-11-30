@@ -79,62 +79,32 @@ pub fn ready() -> bool {
 pub enum Engine {
     /// Claude Code CLI (Anthropic Messages API, bridged by `llm_endpoint`).
     Claude,
-    /// OpenCode CLI: the harness the OpenCode models are made for; talks OpenAI-compatible APIs itself.
-    OpenCode,
-}
-
-/// The OpenCode program (the real binary, not the npm shim, so it can be stopped cleanly).
-fn oc_bin() -> Option<PathBuf> {
-    static BIN: OnceLock<Option<PathBuf>> = OnceLock::new();
-    BIN.get_or_init(|| {
-        if let Some(b) = env("AICO_OPENCODE_BIN") {
-            return Some(PathBuf::from(b)).filter(|p| p.exists());
-        }
-        let dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-        for d in &dirs {
-            if cfg!(windows) {
-                if d.join("opencode.exe").is_file() {
-                    return Some(d.join("opencode.exe"));
-                }
-                // npm's shim directory: the binary sits in the package.
-                let real = d.join("node_modules").join("@opencode").join("cli").join("bin").join("opencode.exe");
-                if (d.join("opencode.cmd").is_file() || d.join("opencode").is_file()) && real.is_file() {
-                    return Some(real);
-                }
-            } else if d.join("opencode").is_file() {
-                return Some(d.join("opencode"));
-            }
-        }
-        None
-    })
-    .clone()
 }
 
 /// Which agent program this job runs in, if any (None = the API tool loop).
 pub fn engine_for(emp: &Employee, phase: &str) -> Option<Engine> {
-    // Both programs are given the employee's own OpenAI-compatible endpoint (DeepSeek via Xoay, OpenRouter, Ollama…).
+    // The CLI is given the employee's own OpenAI-compatible endpoint (DeepSeek via Xoay, OpenRouter, Ollama…) through the bridge.
     let bridged = matches!(emp.provider, ProviderId::Custom | ProviderId::Openai | ProviderId::Openrouter | ProviderId::Ollama);
     if !bridged || QUICK_PHASES.contains(&phase) || env("AICO_CLI_DISABLED").is_some() {
         return None;
     }
-    let opencode = || oc_bin().map(|_| Engine::OpenCode);
     let claude = || ready().then_some(Engine::Claude);
     match emp.engine.as_str() {
-        "opencode" => opencode(),
-        "cli" | "claude" | "codex" => claude(),
+        // "opencode" / "codex": earlier choices, now the Claude CLI.
+        "cli" | "claude" | "codex" | "opencode" => claude(),
         "api" => None,
         _ if matches!(
             emp.role,
             Role::Designer | Role::Dev | Role::Architect | Role::Reviewer | Role::Tester | Role::Devops | Role::Security | Role::DataEngineer
         ) =>
         {
-            claude().or_else(opencode)
+            claude()
         }
         _ => None,
     }
 }
 
-/// Does this job run through the employee's own agent program (OpenCode / Claude CLI)?
+/// Does this job run through the employee's own Claude CLI?
 pub fn wants_cli(emp: &Employee, phase: &str) -> bool {
     engine_for(emp, phase).is_some()
 }
@@ -205,9 +175,8 @@ fn try_reserve(need: u64) -> Result<(), Option<u64>> {
 }
 
 async fn wait_for_ram(store: &S, emp: &str, pid: &str, tid: Option<&str>, engine: Engine, cancel: &CancellationToken) -> Result<(), String> {
-    // A standalone OpenCode (its own server + the session) peaks around 650 MB, a Claude CLI around 400 MB.
+    // A Claude CLI with its browser / docs servers peaks around 400 MB.
     let default = match engine {
-        Engine::OpenCode => 700,
         Engine::Claude => DEFAULT_MIN_FREE_MB,
     };
     let need = env("AICO_CLI_MIN_FREE_MB").and_then(|s| s.parse().ok()).unwrap_or(default);
@@ -229,7 +198,6 @@ async fn wait_for_ram(store: &S, emp: &str, pid: &str, tid: Option<&str>, engine
 fn engine_name(e: Engine) -> &'static str {
     match e {
         Engine::Claude => "Claude CLI",
-        Engine::OpenCode => "OpenCode",
     }
 }
 
@@ -280,7 +248,7 @@ pub fn stop_leftovers(store: &S) {
         {
             let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
             let c = String::from_utf8_lossy(&cmdline).to_string();
-            if c.contains("strict-mcp-config") || c.contains("opencode") {
+            if c.contains("strict-mcp-config") {
                 let _ = std::process::Command::new("kill").args(crate::mcp::kill_group_args(pid)).status();
             }
         }
@@ -290,7 +258,7 @@ pub fn stop_leftovers(store: &S) {
             let out = std::process::Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"]).creation_flags(0x0800_0000).output();
             if out.is_ok_and(|o| {
                 let t = String::from_utf8_lossy(&o.stdout).to_lowercase();
-                t.contains("claude") || t.contains("opencode")
+                t.contains("claude")
             }) {
                 let _ = std::process::Command::new("taskkill").args(["/F", "/T", "/PID", &pid.to_string()]).creation_flags(0x0800_0000).status();
             }
@@ -896,106 +864,6 @@ fn drop_old_images(messages: &mut [Value]) {
     }
 }
 
-/// Providers behind Xoay only take plain text in a tool result: images there (a screenshot the agent read)
-/// go into a user message right after the tool results, so the model still sees them.
-fn tool_images_to_user(messages: &mut Vec<Value>) {
-    let mut out: Vec<Value> = Vec::with_capacity(messages.len());
-    let mut pending: Vec<Value> = vec![];
-    let flush = |out: &mut Vec<Value>, pending: &mut Vec<Value>| {
-        if !pending.is_empty() {
-            let mut parts = vec![json!({ "type": "text", "text": "(Ảnh từ kết quả công cụ ở trên)" })];
-            parts.append(pending);
-            out.push(json!({ "role": "user", "content": parts }));
-        }
-    };
-    for mut m in std::mem::take(messages) {
-        let is_tool = m.get("role").and_then(Value::as_str) == Some("tool");
-        // (images are counted and trimmed after the move, see the end)
-        if !is_tool {
-            flush(&mut out, &mut pending);
-        }
-        if is_tool {
-            if let Some(parts) = m.get("content").and_then(Value::as_array).cloned() {
-                let mut text = vec![];
-                for p in parts {
-                    match p.get("type").and_then(Value::as_str) {
-                        Some("image_url") | Some("image") | Some("input_image") => pending.push(p),
-                        Some("file") if p.pointer("/file/file_data").and_then(Value::as_str).is_some_and(|d| d.starts_with("data:image/")) => {
-                            pending.push(json!({ "type": "image_url", "image_url": { "url": p.pointer("/file/file_data") } }))
-                        }
-                        _ => text.push(p.get("text").and_then(Value::as_str).unwrap_or("").to_string()),
-                    }
-                }
-                let joined = text.join("\n");
-                m["content"] = Value::String(if joined.trim().is_empty() { "(xem ảnh bên dưới)".into() } else { joined });
-            }
-        }
-        out.push(m);
-    }
-    flush(&mut out, &mut pending);
-    drop_old_images(&mut out);
-    *messages = out;
-}
-
-/// The whole answer as the server-sent chunks of a streamed OpenAI answer (OpenCode always asks for streaming).
-fn as_openai_sse(v: &Value, model: &str) -> String {
-    let id = v.get("id").and_then(Value::as_str).unwrap_or("chatcmpl-aico").to_string();
-    let created = v.get("created").cloned().unwrap_or(json!(0));
-    let chunk = |delta: Value, finish: Value| {
-        format!("data: {}\n\n", json!({ "id": id, "object": "chat.completion.chunk", "created": created, "model": model, "choices": [{ "index": 0, "delta": delta, "finish_reason": finish }] }))
-    };
-    let msg = v.pointer("/choices/0/message").cloned().unwrap_or(json!({}));
-    let mut out = chunk(json!({ "role": "assistant", "content": "" }), Value::Null);
-    if let Some(r) = msg.get("reasoning_content").and_then(Value::as_str).filter(|r| !r.is_empty()) {
-        out.push_str(&chunk(json!({ "reasoning_content": r }), Value::Null));
-    }
-    if let Some(t) = msg.get("content").and_then(Value::as_str).filter(|t| !t.is_empty()) {
-        out.push_str(&chunk(json!({ "content": t }), Value::Null));
-    }
-    let calls = msg.get("tool_calls").and_then(Value::as_array).cloned().unwrap_or_default();
-    for (i, c) in calls.iter().enumerate() {
-        let id = c.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(|| format!("call_{}", &new_uuid().replace('-', "")[..20]));
-        out.push_str(&chunk(
-            json!({ "tool_calls": [{ "index": i, "id": id, "type": "function", "function": { "name": c.pointer("/function/name"), "arguments": c.pointer("/function/arguments").and_then(Value::as_str).unwrap_or("{}") } }] }),
-            Value::Null,
-        ));
-    }
-    let finish = v.pointer("/choices/0/finish_reason").and_then(Value::as_str).unwrap_or(if calls.is_empty() { "stop" } else { "tool_calls" }).to_string();
-    out.push_str(&chunk(json!({}), json!(finish)));
-    if let Some(u) = v.get("usage") {
-        out.push_str(&format!("data: {}\n\n", json!({ "id": id, "object": "chat.completion.chunk", "created": created, "model": model, "choices": [], "usage": u })));
-    }
-    out.push_str("data: [DONE]\n\n");
-    out
-}
-
-/// POST /api/oc-llm/{token}/v1/chat/completions: OpenCode's model calls, answered by the employee's provider.
-/// The key stays on the server, images in tool results are moved where the provider accepts them, and the
-/// usage is counted.
-pub async fn oc_llm_endpoint(State(store): State<S>, AxPath((token, _rest)): AxPath<(String, String)>, body: Bytes) -> Response {
-    let err = |status: StatusCode, m: &str| (status, axum::Json(json!({ "error": { "message": m, "type": "api_error" } }))).into_response();
-    let Some(job) = registry().lock().unwrap().get(&token).cloned() else {
-        return err(StatusCode::NOT_FOUND, "Phiên làm việc đã kết thúc");
-    };
-    let Ok(mut req) = serde_json::from_slice::<Value>(&body) else {
-        return err(StatusCode::BAD_REQUEST, "JSON không hợp lệ");
-    };
-    let stream = req.get("stream").and_then(Value::as_bool).unwrap_or(false);
-    if let Some(o) = req.as_object_mut() {
-        o.insert("stream".into(), json!(false));
-        o.remove("stream_options");
-        o.insert("model".into(), json!(job.llm.model));
-    }
-    if let Some(msgs) = req.get_mut("messages").and_then(Value::as_array_mut) {
-        tool_images_to_user(msgs);
-    }
-    match call_upstream(&store, &job, &req).await {
-        Ok(v) if stream => ([(axum::http::header::CONTENT_TYPE, "text/event-stream")], as_openai_sse(&v, &job.llm.model)).into_response(),
-        Ok(v) => axum::Json(v).into_response(),
-        Err((status, m)) => err(status, &m),
-    }
-}
-
 // ---------------------------------------------------------------- running the CLI
 
 fn npx_entry(cfg: &crate::mcp::ServerConfig) -> Value {
@@ -1266,264 +1134,6 @@ async fn turn(
     Ok(TurnEnd { last_text, lost_session: false })
 }
 
-/// OpenCode session ids must start with "ses".
-fn new_oc_session() -> String {
-    const A: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    let tail: String = (0..26).map(|_| A[fastrand::usize(..A.len())] as char).collect();
-    format!("ses_{tail}")
-}
-
-/// Only harmless variables reach OpenCode (and the shell commands it runs): never the company's API keys.
-fn safe_env() -> Vec<(String, String)> {
-    const KEEP: [&str; 22] = [
-        "PATH", "PATHEXT", "SYSTEMROOT", "SystemRoot", "WINDIR", "COMSPEC", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
-        "PROGRAMDATA", "ProgramFiles", "ProgramFiles(x86)", "HOMEDRIVE", "HOMEPATH", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS",
-        "HOME", "LANG", "USER",
-    ];
-    std::env::vars().filter(|(k, _)| KEEP.iter().any(|x| x.eq_ignore_ascii_case(k))).collect()
-}
-
-/// OpenCode's lowercase tool names → the same labels as everywhere else.
-fn oc_label(dir: &Path, tool: &str, input: &Value) -> String {
-    if let Some(t) = tool.strip_prefix("company_") {
-        return crate::agent::describe_call(t, input);
-    }
-    for srv in ["browser_", "docs_"] {
-        if let Some(t) = tool.strip_prefix(srv) {
-            return crate::agent::describe_call(&format!("{}__{t}", srv.trim_end_matches('_')), input);
-        }
-    }
-    let s = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-    let path = || rel_path(dir, &[s("filePath"), s("path"), s("file_path")].into_iter().find(|p| !p.is_empty()).unwrap_or_default());
-    // MCP tools are called from a small script ("tools.<server>.<tool>(…)"): name what it calls.
-    if tool == "execute" {
-        let code = s("code");
-        let calls: Vec<String> = code
-            .split("tools.")
-            .skip(1)
-            .filter_map(|c| {
-                let name: String = c.chars().take_while(|ch| ch.is_alphanumeric() || *ch == '_' || *ch == '.').collect();
-                let (srv, t) = name.split_once('.')?;
-                Some(if srv == "company" { crate::agent::describe_call(t, &Value::Null) } else { crate::agent::describe_call(&format!("{srv}__{t}"), &Value::Null) })
-            })
-            .collect();
-        return if calls.is_empty() { "Chạy công cụ".into() } else { calls.join(" · ") };
-    }
-    match tool {
-        "read" => format!("Đọc {}", path()),
-        "write" => format!("Ghi {}", path()),
-        "edit" | "patch" | "multiedit" => format!("Sửa {}", path()),
-        "bash" | "shell" => format!("Chạy lệnh: {}", short(&s("command"), 120)),
-        "glob" => format!("Tìm tệp {}", s("pattern")),
-        "grep" => format!("Tìm chữ \"{}\"", short(&s("pattern"), 60)),
-        "list" => format!("Xem thư mục {}", path()),
-        "todowrite" | "todoread" => "Cập nhật danh sách việc".into(),
-        "task" => format!("Giao việc phụ: {}", short(&s("description"), 80)),
-        "webfetch" => format!("Đọc trang {}", short(&s("url"), 100)),
-        "skill" => format!("Đọc kỹ năng {}", s("name")),
-        other => other.to_string(),
-    }
-}
-
-/// OpenCode's configuration for one job: the employee's endpoint as provider "company", the role prompt,
-/// the company tools and browser over MCP, and what the role may not do.
-#[allow(clippy::too_many_arguments)]
-fn oc_config(store: &S, root: &Path, llm: &Employee, role: Role, phase: &str, url: &str, sys_file: &Path, read_only: bool, no_shell: bool) -> (Value, Vec<String>) {
-    // Every model call comes back to this server (`oc_llm_endpoint`), which holds the key and fixes the payload.
-    let base = url.replace("/api/cli-mcp/", "/api/oc-llm/") + "/v1";
-    let mut servers = serde_json::Map::new();
-    servers.insert("company".into(), json!({ "type": "remote", "url": url }));
-    let mut hints = vec![];
-    let overrides = store.with(|s| s.settings.mcp.clone());
-    let rk = crate::mcp::role_key(role);
-    for (name, cfg) in crate::mcp::load_config(root) {
-        let wanted = match name.as_str() {
-            "browser" => crate::mcp::browser_phase(phase),
-            "docs" => !crate::mcp::light_phase(phase),
-            _ => false,
-        };
-        let on = overrides.get(&name).copied().unwrap_or(cfg.enabled);
-        if !wanted || !on || !cfg.for_this_os() || !(cfg.roles.is_empty() || cfg.roles.iter().any(|r| r == &rk)) {
-            continue;
-        }
-        let mut command = vec![];
-        if cfg!(windows) && !cfg.command.to_lowercase().ends_with(".exe") {
-            command.extend(["cmd".to_string(), "/c".to_string()]);
-        }
-        command.push(cfg.command.clone());
-        command.extend(cfg.effective_args().iter().cloned());
-        servers.insert(name.clone(), json!({ "type": "local", "command": command, "environment": cfg.env }));
-        if !cfg.hint.is_empty() {
-            hints.push(format!("- {name}_*: {}", cfg.hint));
-        }
-    }
-    let mut permissions = vec![];
-    if read_only {
-        permissions.push(json!({ "action": "edit", "resource": "*", "effect": "deny" }));
-    }
-    if no_shell {
-        for a in ["bash", "shell"] {
-            permissions.push(json!({ "action": a, "resource": "*", "effect": "deny" }));
-        }
-    }
-    let mut models = serde_json::Map::new();
-    models.insert(llm.model.clone(), json!({ "name": llm.model.clone() }));
-    let cfg = json!({
-        "lsp": false,
-        "formatter": false,
-        "snapshots": false,
-        "share": "disabled",
-        "instructions": [sys_file.to_string_lossy().replace('\\', "/")],
-        "permissions": permissions,
-        "providers": {
-            "company": {
-                "name": "AI Company",
-                "package": "@ai-sdk/openai-compatible",
-                "settings": { "baseURL": base, "apiKey": "ai-company" },
-                "models": models
-            }
-        },
-        "mcp": { "servers": servers }
-    });
-    (cfg, hints)
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn turn_oc(
-    store: &S,
-    emp: &Employee,
-    llm: &Employee,
-    pid: &str,
-    tid: Option<&str>,
-    dir: &Path,
-    config: &str,
-    prompt: &str,
-    sid: &str,
-    title: &str,
-    cancel: &CancellationToken,
-) -> Result<TurnEnd, String> {
-    let bin = oc_bin().ok_or("Chưa cài OpenCode")?;
-    let home = store.data_dir.join("oc-home");
-    let mut cmd = tokio::process::Command::new(&bin);
-    cmd.args(["run", "--standalone", "--format", "json", "--auto", "-s", sid, "-m"])
-        .arg(format!("company/{}", llm.model))
-        .arg("--title")
-        .arg(title);
-    cmd.current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
-    cmd.env_clear();
-    for (k, v) in safe_env() {
-        cmd.env(k, v);
-    }
-    let who = format!("{} ({})", emp.name, crate::config::role_label(emp.role));
-    for (k, d) in [("XDG_CONFIG_HOME", "config"), ("XDG_DATA_HOME", "data"), ("XDG_CACHE_HOME", "cache"), ("XDG_STATE_HOME", "state")] {
-        let p = home.join(d);
-        let _ = std::fs::create_dir_all(&p);
-        cmd.env(k, p);
-    }
-    cmd.env("OPENCODE_CONFIG_CONTENT", config)
-        .env("OPENCODE_DISABLE_AUTOUPDATE", "1")
-        .env("GIT_AUTHOR_NAME", &who)
-        .env("GIT_COMMITTER_NAME", &who)
-        .env("GIT_AUTHOR_EMAIL", "staff@ai-company.local")
-        .env("GIT_COMMITTER_EMAIL", "staff@ai-company.local");
-    if !cfg!(windows) {
-        cmd.env("HOME", &home);
-    }
-    #[cfg(unix)]
-    cmd.process_group(0);
-    #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000);
-
-    store.set_runtime(&emp.id, EmpStatus::Thinking, "Đang mở OpenCode", Some(pid), tid);
-    let mut child = cmd.spawn().map_err(|e| format!("Không chạy được OpenCode: {e}"))?;
-    let _pid = child.id().map(|id| PidFile::new(store, id));
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(prompt.as_bytes()).await;
-        let _ = stdin.shutdown().await;
-    }
-    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-    let mut stderr = child.stderr.take().unwrap();
-    let err_task = tokio::spawn(async move {
-        let mut s = String::new();
-        let _ = stderr.read_to_string(&mut s).await;
-        s
-    });
-    let max = env("AICO_CLI_MAX_MINUTES").and_then(|s| s.parse().ok()).unwrap_or(DEFAULT_MAX_MINUTES);
-    let deadline = tokio::time::sleep(Duration::from_secs(max * 60));
-    tokio::pin!(deadline);
-    let p = Some(pid);
-    let mut last_text = String::new();
-    let mut failure: Option<String> = None;
-    let mut stop: Option<String> = None;
-    loop {
-        let line = tokio::select! {
-            l = lines.next_line() => l,
-            _ = cancel.cancelled() => { stop = Some("aborted".into()); break; }
-            _ = &mut deadline => { stop = Some(format!("OpenCode chạy quá {max} phút")); break; }
-        };
-        let Ok(Some(line)) = line else { break };
-        let Ok(ev) = serde_json::from_str::<Value>(&line) else { continue };
-        let part = ev.get("part").cloned().unwrap_or(Value::Null);
-        match ev.get("type").and_then(Value::as_str) {
-            Some("text") => {
-                let t = part.get("text").and_then(Value::as_str).unwrap_or("").trim().to_string();
-                if !t.is_empty() {
-                    store.log_activity(&emp.id, p, "llm", &t);
-                    crate::screen::note(store, &emp.id, p, &t);
-                    last_text = t;
-                }
-            }
-            Some("tool_use") => {
-                let tool = part.get("tool").and_then(Value::as_str).unwrap_or("");
-                let state = part.get("state").cloned().unwrap_or(Value::Null);
-                let input = state.get("input").cloned().unwrap_or(Value::Null);
-                let l = oc_label(dir, tool, &input);
-                store.log_activity(&emp.id, p, "tool", &l);
-                store.set_runtime(&emp.id, EmpStatus::Working, short(&l, 120), p, tid);
-                let fp = rel_path(dir, input.get("filePath").or_else(|| input.get("path")).and_then(Value::as_str).unwrap_or(""));
-                match tool {
-                    "write" => crate::screen::code(store, &emp.id, p, dir, &fp, "write", &input),
-                    "edit" => crate::screen::code(store, &emp.id, p, dir, &fp, "edit", &json!({ "new_text": input.get("newString").or_else(|| input.get("new_string")) })),
-                    _ => {}
-                }
-                let failed = state.get("status").and_then(Value::as_str) == Some("error");
-                let out = state.get("output").or_else(|| state.get("error")).map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string())).unwrap_or_default();
-                let rows: Vec<&str> = out.lines().filter(|l| !l.trim().is_empty()).collect();
-                let mut shown = rows.iter().take(4).map(|l| short(l, 160)).collect::<Vec<_>>().join("\n");
-                if rows.len() > 4 {
-                    shown.push_str(&format!("\n… +{} dòng", rows.len() - 4));
-                }
-                store.log_activity(&emp.id, p, if failed { "error" } else { "result" }, if shown.is_empty() { "(không có kết quả)".to_string() } else { shown });
-            }
-            Some("step_start") => {
-                store.set_runtime(&emp.id, EmpStatus::Thinking, format!("Đang suy nghĩ · {} (OpenCode)", llm.model), p, tid);
-            }
-            Some("error") => {
-                let m = ev.pointer("/error/message").or_else(|| ev.pointer("/error/data/message")).and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| ev.to_string());
-                store.log_activity(&emp.id, p, "error", &m);
-                failure = Some(m);
-            }
-            _ => {}
-        }
-    }
-    if stop.is_some() {
-        crate::tools::kill_process_tree(&mut child).await;
-    }
-    let status = tokio::time::timeout(Duration::from_secs(20), child.wait()).await.ok().and_then(Result::ok);
-    let err = err_task.await.unwrap_or_default();
-    if let Some(why) = stop {
-        return Err(why);
-    }
-    if let Some(f) = failure {
-        return Err(format!("OpenCode báo lỗi: {}", short(&f, 500)));
-    }
-    if status.is_some_and(|s| !s.success()) && last_text.is_empty() {
-        let tail: String = err.lines().rev().take(6).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
-        return Err(format!("OpenCode dừng giữa chừng{}", if tail.is_empty() { String::new() } else { format!(": {}", short(&tail, 600)) }));
-    }
-    Ok(TurnEnd { last_text, lost_session: false })
-}
-
 /// Waits before continuing a session after a passing provider error.
 const HICCUP_WAITS: [u64; 5] = [10, 30, 60, 120, 240];
 
@@ -1551,9 +1161,8 @@ pub async fn run(
     let pid = project.id.clone();
     let tid = job.ticket_id.as_deref();
     let engine = engine_for(emp, job.phase).unwrap_or(Engine::Claude);
-    let oc = engine == Engine::OpenCode;
-    // How the company tools are named inside each program.
-    let pre = if oc { "company_" } else { "mcp__company__" };
+    // How the company tools are named inside the CLI.
+    let pre = "mcp__company__";
     crate::agent::budget_gate(store, &pid, &emp.id, cancel).await?;
     wait_for_ram(store, &emp.id, &pid, tid, engine, cancel).await?;
     let _running = Running::enter();
@@ -1618,11 +1227,7 @@ pub async fn run(
     }
 
     let no_shell = blocked.iter().any(|b| b == "Bash");
-    let (read_t, edit_t, write_t, find_t) = if oc {
-        ("read", "edit", "write", "glob / list")
-    } else {
-        ("Read", "Edit", "Write", "Glob / ls")
-    };
+    let (read_t, edit_t, write_t, find_t) = ("Read", "Edit", "Write", "Glob / ls");
     let mut sys = system
         .replace(
             "- Với tệp dài (> 200 dòng): dùng read_file kèm start_line/end_line để đọc đúng đoạn và ưu tiên edit_file để sửa từng chỗ thay vì viết lại cả tệp bằng write_file.",
@@ -1630,7 +1235,7 @@ pub async fn run(
         )
         .replace("(finish / pass_ticket / fail_ticket / approve_code / request_changes)", &format!("({pre}finish / pass_ticket / fail_ticket / approve_code / request_changes)"))
         .replace("dùng list_files trước", &format!("dùng {find_t} trước"))
-        .replace("công cụ docs__ nếu có", if oc { "công cụ docs_* nếu có" } else { "công cụ mcp__docs__ nếu có" })
+        .replace("công cụ docs__ nếu có", "công cụ mcp__docs__ nếu có")
         .replace("`web_search` (tìm), `fetch_url` (đọc trang), `download_file`", &format!("`{pre}web_search` (tìm), `{pre}fetch_url` (đọc trang), `{pre}download_file`"));
     let program = engine_name(engine);
     sys.push_str(&format!(
@@ -1658,20 +1263,7 @@ pub async fn run(
     }
     prompt.push_str(&format!("\n\n(Bước: {}. Khi xong gọi {}.)", job.phase, finish_names.join(" / ")));
 
-    // OpenCode: its own configuration for this job (role prompt in a file, the employee's endpoint, tools, rules).
-    let oc_cfg = if oc {
-        let sys_file = cfg_dir.join(format!("{token}.md"));
-        std::fs::write(&sys_file, &sys).map_err(|e| e.to_string())?;
-        let read_only = job.phase == "peer_answer" || (emp.role == Role::Reviewer && !job.phase.starts_with("meeting_"));
-        let (cfg, _) = oc_config(store, &root, &state.llm, emp.role, job.phase, &url, &sys_file, read_only, no_shell);
-        Some((cfg.to_string(), sys_file))
-    } else {
-        None
-    };
-    let _sys_file_cleanup = oc_cfg.as_ref().map(|(_, f)| Registered { token: String::new(), file: f.clone() });
-    // Sessions are kept per program: an OpenCode session cannot be resumed by the Claude CLI and the other way round.
-    let skey = if oc { format!("oc:{}", emp.id) } else { emp.id.clone() };
-    let title = format!("{} · {}", emp.name, short(&project.name, 50));
+    let skey = emp.id.clone();
     let mut session = load_session(store, &skey, &pid).map(|s| (s, true));
     let mut last = String::new();
     let mut nudges = 0;
@@ -1681,14 +1273,11 @@ pub async fn run(
         if cancel.is_cancelled() {
             return Err("aborted".into());
         }
-        let (sid, resume) = session.clone().unwrap_or_else(|| (if oc { new_oc_session() } else { new_uuid() }, false));
+        let (sid, resume) = session.clone().unwrap_or_else(|| (new_uuid(), false));
         if !resume {
             save_session(store, &skey, &pid, Some(&sid));
         }
-        let r = match &oc_cfg {
-            Some((cfg, _)) => turn_oc(store, emp, &state.llm, &pid, tid, dir, cfg, &prompt, &sid, &title, cancel).await,
-            None => turn(store, emp, &pid, tid, dir, &sys, &prompt, (&sid, resume), &mcp_file, &blocked, &model, &token, cancel).await,
-        };
+        let r = turn(store, emp, &pid, tid, dir, &sys, &prompt, (&sid, resume), &mcp_file, &blocked, &model, &token, cancel).await;
         let end = match r {
             Ok(end) => end,
             // A passing network / provider hiccup (Xoay rotating, 502, 429…): the session is saved, so wait and
@@ -1843,24 +1432,6 @@ mod tests {
     }
 
     #[test]
-    fn tool_images_move_to_a_user_message() {
-        let mut m = vec![
-            json!({ "role": "assistant", "content": null, "tool_calls": [] }),
-            json!({ "role": "tool", "tool_call_id": "a", "content": [{ "type": "text", "text": "ok" }, { "type": "image_url", "image_url": { "url": "data:image/png;base64,AA" } }] }),
-            json!({ "role": "tool", "tool_call_id": "b", "content": "x" }),
-            json!({ "role": "user", "content": "next" }),
-        ];
-        tool_images_to_user(&mut m);
-        assert_eq!(m[1]["content"], "ok");
-        assert_eq!(m[2]["content"], "x");
-        assert_eq!(m[3]["role"], "user");
-        assert_eq!(m[3]["content"][1]["type"], "image_url");
-        assert_eq!(m[4]["content"], "next");
-        let sse = as_openai_sse(&json!({ "choices": [{ "finish_reason": "tool_calls", "message": { "content": "", "tool_calls": [{ "id": "c1", "function": { "name": "read", "arguments": "{}" } }] } }], "usage": { "prompt_tokens": 1 } }), "m");
-        assert!(sse.contains("\"tool_calls\"") && sse.trim_end().ends_with("data: [DONE]"));
-    }
-
-    #[test]
     fn keeps_only_the_latest_images() {
         let img = || json!({ "type": "image_url", "image_url": { "url": "data:image/png;base64,AA" } });
         let mut m: Vec<Value> = (0..5).map(|_| json!({ "role": "user", "content": [img()] })).collect();
@@ -1873,20 +1444,9 @@ mod tests {
 
     #[test]
     fn provider_hiccups_are_waited_out() {
-        assert!(transient("OpenCode báo lỗi: Provider request failed with HTTP 502"));
+        assert!(transient("Claude CLI báo lỗi: Provider request failed with HTTP 502"));
         assert!(transient("deepseek 429: FreeUsageLimitError"));
-        assert!(!transient("OpenCode báo lỗi: model not found"));
-    }
-
-    #[test]
-    fn opencode_names_and_sessions() {
-        let d = Path::new("/w/p");
-        assert_eq!(oc_label(d, "read", &json!({ "filePath": "/w/p/a.css" })), "Đọc a.css");
-        assert_eq!(oc_label(d, "shell", &json!({ "command": "ls" })), "Chạy lệnh: ls");
-        assert!(!oc_label(d, "company_finish", &json!({ "summary": "x" })).is_empty());
-        let s = new_oc_session();
-        assert!(s.starts_with("ses_") && s.len() == 30);
-        assert!(safe_env().iter().all(|(k, _)| !k.to_uppercase().contains("KEY")));
+        assert!(!transient("Claude CLI báo lỗi: model not found"));
     }
 
     #[test]
