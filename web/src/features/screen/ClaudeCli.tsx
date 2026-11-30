@@ -31,6 +31,37 @@ function pairResults(lines: Cli[]) {
   return state;
 }
 
+/** The little pixel mascot in the welcome box: blinks, and bobs while the CLI works. */
+const PET = ["..XXXXXX..", "..XoXXoX..", "XXXXXXXXXX", "..XXXXXX..", "..X.X..X.X"];
+function Pet({ working }: { working: boolean }) {
+  return (
+    <svg className={`cli-pet ${working ? "working" : ""}`} viewBox="0 0 10 5" width="50" height="25" shapeRendering="crispEdges" aria-hidden>
+      {PET.flatMap((row, y) =>
+        [...row].map((c, x) =>
+          c === "X" ? (
+            <rect key={`${x}-${y}`} x={x} y={y} width="1" height="1" fill="#d97757" />
+          ) : c === "o" ? (
+            <rect key={`${x}-${y}`} className="eye" x={x} y={y} width="1" height="1" fill="#1a1a1a" />
+          ) : null,
+        ),
+      )}
+    </svg>
+  );
+}
+
+/** One result, drawn under its call. */
+function Out({ l }: { l: Extract<Cli, { kind: "out" }> }) {
+  return (
+    <div className={`cli-out ${l.ok ? "" : "err"}`}>
+      <span className="cli-hook">⎿</span>
+      <div>
+        {l.lines.join("\n")}
+        {l.more > 0 && <div className="cli-dim">… +{l.more} dòng</div>}
+      </div>
+    </div>
+  );
+}
+
 function Prompt({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
   const rows = text.split("\n");
@@ -96,9 +127,17 @@ export function ClaudeCli({ lines, busy, projectName }: { lines: Cli[]; busy: st
   const stick = useRef(true);
   const [tick, setTick] = useState(0);
   const st = pairResults(lines);
+  // Calls made together return together: each result is drawn under its own call.
+  const outOf = new Map<string, Extract<Cli, { kind: "out" }>>();
+  const called = new Set<string>();
+  for (const l of lines) {
+    if (l.kind === "tool" && l.id) called.add(l.id);
+    if (l.kind === "out" && l.id && called.has(l.id)) outOf.set(l.id, l);
+  }
   const start = [...lines].reverse().find((l): l is Extract<Cli, { kind: "start" }> => l.kind === "start");
   const last = lines[lines.length - 1];
   const running = !!busy && !!last && last.kind !== "done";
+  const lastStart = start ? lines.lastIndexOf(start) : -1;
 
   useEffect(() => {
     if (!running) return;
@@ -133,11 +172,14 @@ export function ClaudeCli({ lines, busy, projectName }: { lines: Cli[]; busy: st
               return (
                 <div key={i} className="cli-start">
                   <div className="cli-banner">
+                    <Pet working={running && i === lastStart} />
                     <div>
-                      <span className="cli-star">✻</span> Claude Code {l.resume ? <span className="cli-dim">· tiếp tục phiên cũ</span> : null}
+                      <div>
+                        <span className="cli-star">✻</span> Claude Code {l.resume ? <span className="cli-dim">· tiếp tục phiên cũ</span> : null}
+                      </div>
+                      <div className="cli-dim">model: {l.model}</div>
+                      <div className="cli-dim">cwd: {l.cwd}</div>
                     </div>
-                    <div className="cli-dim">  model: {l.model}</div>
-                    <div className="cli-dim">  cwd: {l.cwd}</div>
                   </div>
                   <Prompt text={l.text} />
                 </div>
@@ -150,17 +192,14 @@ export function ClaudeCli({ lines, busy, projectName }: { lines: Cli[]; busy: st
                 </div>
               );
             case "tool":
-              return <ToolLine key={i} l={l} st={st.get(i) ?? "run"} />;
-            case "out":
               return (
-                <div key={i} className={`cli-out ${l.ok ? "" : "err"}`}>
-                  <span className="cli-hook">⎿</span>
-                  <div>
-                    {l.lines.join("\n")}
-                    {l.more > 0 && <div className="cli-dim">… +{l.more} dòng</div>}
-                  </div>
+                <div key={i}>
+                  <ToolLine l={l} st={st.get(i) ?? "run"} />
+                  {l.id && outOf.has(l.id) && <Out l={outOf.get(l.id)!} />}
                 </div>
               );
+            case "out":
+              return l.id && outOf.get(l.id) === l ? null : <Out key={i} l={l} />;
             case "done":
               return (
                 <div key={i} className={`cli-done ${l.ok ? "" : "err"}`}>

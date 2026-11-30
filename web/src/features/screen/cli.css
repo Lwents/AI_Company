@@ -35,6 +35,9 @@
 .cli-star { color: #d97757; }
 .cli-start { margin: 6px 0 10px; }
 .cli-banner {
+  display: flex;
+  align-items: center;
+  gap: 14px;
   border: 1px solid #d97757;
   border-radius: 6px;
   padding: 6px 12px;
@@ -99,4 +102,12 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .cli-dot.run { animation: none; }
+}
+.cli-pet { flex-shrink: 0; overflow: visible; }
+.cli-pet .eye { animation: cli-wink 4s infinite; }
+@keyframes cli-wink { 0%, 92%, 100% { opacity: 1; } 95% { opacity: 0; } }
+.cli-pet.working { animation: cli-bob 0.9s ease-in-out infinite; }
+@keyframes cli-bob { 50% { transform: translateY(-2px); } }
+@media (prefers-reduced-motion: reduce) {
+  .cli-pet .eye, .cli-pet.working { animation: none; }
 }
