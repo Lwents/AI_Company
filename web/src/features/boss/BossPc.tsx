@@ -27,6 +27,12 @@ function ServerBrowser({ active }: { active: boolean }) {
   const [typing, setTyping] = useState("");
   const [closed, setClosed] = useState(false);
   const imgRef = useRef<HTMLImageElement>(null);
+  const areaRef = useRef<HTMLDivElement>(null);
+  /** The size of the page area on this screen: the server lays the page out to fit it exactly. */
+  const area = () => {
+    const r = areaRef.current?.getBoundingClientRect();
+    return r && r.width > 0 && r.height > 0 ? { w: Math.round(r.width), h: Math.round(r.height) } : { w: window.innerWidth, h: Math.round(window.innerHeight * 0.6) };
+  };
   const wheel = useRef({ dy: 0, timer: 0 });
   const keys = useRef({ text: "", timer: 0 });
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
@@ -43,7 +49,7 @@ function ServerBrowser({ active }: { active: boolean }) {
     setErr("");
     try {
       // The page is laid out for this screen: phone-sized on a phone.
-      const p = await api<Page>("POST", "/api/boss/browser", { ...cmd, screen: window.innerWidth });
+      const p = await api<Page>("POST", "/api/boss/browser", { ...cmd, screen: area() });
       setPage(p);
       setClosed(false);
     } catch (e) {
@@ -79,11 +85,27 @@ function ServerBrowser({ active }: { active: boolean }) {
     send({});
   }, [active]);
 
+  useEffect(() => {
+    const el = areaRef.current;
+    if (!active || !el || typeof ResizeObserver === "undefined") return;
+    let t = 0;
+    let first = true;
+    const ro = new ResizeObserver(() => {
+      if (first) return void (first = false);
+      clearTimeout(t);
+      t = window.setTimeout(() => started.current && send({}), 500);
+    });
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      clearTimeout(t);
+    };
+  }, [active]);
+
   const toPage = (clientX: number, clientY: number) => {
     const img = imgRef.current!;
     const r = img.getBoundingClientRect();
-    const k = img.naturalWidth / r.width;
-    return { x: (clientX - r.left) * k, y: (clientY - r.top) * k };
+    return { x: ((clientX - r.left) * img.naturalWidth) / r.width, y: ((clientY - r.top) * img.naturalHeight) / r.height };
   };
   const flushKeys = () => {
     const t = keys.current.text;
@@ -135,7 +157,7 @@ function ServerBrowser({ active }: { active: boolean }) {
           />
         </form>
       </div>
-      <div className="chrome-page">
+      <div className="chrome-page" ref={areaRef}>
         {page?.image && !closed ? (
           <div
             className="page-live"
@@ -162,7 +184,7 @@ function ServerBrowser({ active }: { active: boolean }) {
               drag.current = null;
               if (!d || !imgRef.current) return;
               if (d.moved) {
-                const k = imgRef.current.naturalWidth / imgRef.current.getBoundingClientRect().width;
+                const k = imgRef.current.naturalHeight / imgRef.current.getBoundingClientRect().height;
                 send({ kind: "scroll", dy: Math.round((d.y - e.clientY) * k) });
               } else {
                 const p = toPage(e.clientX, e.clientY);

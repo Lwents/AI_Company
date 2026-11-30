@@ -842,8 +842,10 @@ async fn employee_screen(State(store): State<S>, Path(id): Path<String>) -> ApiR
 /// The chairman's own browser on the server: `{}` just shows the page (starting it if needed), or a command.
 async fn boss_browser(State(store): State<S>, Json(b): Json<Value>) -> ApiResult {
     let cmd = if b.get("kind").is_some() { Some(crate::screen::check_command(&b).map_err(bad)?) } else { None };
-    let width = b.get("screen").and_then(Value::as_u64).map(|w| w.min(10_000) as u32);
-    crate::boss::act(&store, cmd, width).await.map(Json).map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, e))
+    // The area the page is shown in on the chairman's screen: {"w": .., "h": ..} in CSS pixels.
+    let num = |k: &str| b.pointer(&format!("/screen/{k}")).and_then(Value::as_f64).filter(|v| v.is_finite() && *v > 0.0).map(|v| v.min(10_000.0) as u32);
+    let area = num("w").zip(num("h"));
+    crate::boss::act(&store, cmd, area).await.map(Json).map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, e))
 }
 
 async fn boss_browser_status() -> ApiResult {

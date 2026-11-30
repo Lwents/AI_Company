@@ -76,3 +76,13 @@
 @media (prefers-reduced-motion: reduce) {
   .boss-loading { animation: none; width: 100%; opacity: 0.6; }
 }
+/* The page picture never spills out of its area (it is laid out to fit; this covers the moment before). */
+.boss-browser .chrome-page { overflow: hidden; }
+.boss-browser .page-live { height: 100%; }
+/* Fills the area: the page was laid out to this shape, so it is not visibly stretched. */
+.boss-browser .page-live img { width: 100%; height: 100%; object-fit: fill; }
+/* Phones held sideways: less chrome around the page. */
+@media (max-height: 500px) {
+  .boss-browser .chrome-tabs, .boss-browser .chrome-hint { display: none; }
+  .boss-pc .screen-top { min-height: 0; }
+}

@@ -20,9 +20,16 @@ struct Live {
     view: (u32, u32),
 }
 
-/// A sensible page size for the chairman's screen width.
-fn view_for(width: u32) -> (u32, u32) {
-    if width < 760 { (412, 820) } else { (1280, 800) }
+/// The page size in the server's browser for the area the chairman sees it in (CSS pixels), so the
+/// picture fits that area exactly: as is on a phone, scaled up to a computer-width page on bigger screens.
+pub(crate) fn view_for(w: u32, h: u32) -> (u32, u32) {
+    let (w, h) = (w.clamp(240, 4000), h.clamp(120, 4000));
+    if w < 760 {
+        (w, h)
+    } else {
+        // Same shape, 1280 wide (what most sites are made for).
+        (1280, ((h * 1280 + w / 2) / w).clamp(240, 2400))
+    }
 }
 
 fn slot() -> &'static Mutex<Option<Live>> {
@@ -59,7 +66,7 @@ pub async fn status() -> Value {
 }
 
 /// Runs one command (or none: just look) in the chairman's browser, starting it if needed; returns the page.
-pub async fn act(store: &S, cmd: Option<Value>, screen_width: Option<u32>) -> Result<Value, String> {
+pub async fn act(store: &S, cmd: Option<Value>, area: Option<(u32, u32)>) -> Result<Value, String> {
     let mut g = slot().lock().await;
     let fresh = g.is_none();
     if fresh {
@@ -75,7 +82,7 @@ pub async fn act(store: &S, cmd: Option<Value>, screen_width: Option<u32>) -> Re
     }
     let live = g.as_mut().expect("just started");
     live.used = Instant::now();
-    if let Some(v) = screen_width.map(view_for).filter(|v| *v != live.view) {
+    if let Some(v) = area.map(|(w, h)| view_for(w, h)).filter(|v| *v != live.view) {
         let _ = live.m.call("browser__browser_resize", &json!({ "width": v.0, "height": v.1 })).await;
         live.view = v;
     }
@@ -108,4 +115,20 @@ pub async fn act(store: &S, cmd: Option<Value>, screen_width: Option<u32>) -> Re
 /// Closes the browser now.
 pub async fn close() {
     *slot().lock().await = None;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::view_for;
+
+    #[test]
+    fn page_fits_the_area_it_is_shown_in() {
+        // A phone shows the page at its own size.
+        assert_eq!(view_for(358, 579), (358, 579));
+        // A computer: 1280 wide, same shape as the area.
+        assert_eq!(view_for(1326, 580), (1280, 560));
+        // A phone turned sideways: wide but short.
+        assert_eq!(view_for(810, 150), (1280, 240));
+        assert_eq!(view_for(10, 10), (240, 120));
+    }
 }
