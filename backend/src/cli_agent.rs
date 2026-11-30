@@ -1721,8 +1721,13 @@ pub async fn run(
         }
         session = Some((sid, true));
         last = if end.last_text.is_empty() { last } else { end.last_text };
-        if let Some(outcome) = state.ctx.lock().await.outcome.take() {
-            let created = state.ctx.lock().await.created_tickets;
+        // Take the outcome in its own statement: a lock guard created in an `if let` condition lives to the end
+        // of the block, and locking again inside it waited forever (projects froze right after "finish").
+        let finished = {
+            let mut ctx = state.ctx.lock().await;
+            ctx.outcome.take().map(|o| (o, ctx.created_tickets))
+        };
+        if let Some((outcome, created)) = finished {
             store.log_activity(&emp.id, Some(&pid), "result", format!("{program} xong sau {:.1} phút", now_ms().saturating_sub(started) as f64 / 60000.0));
             return Ok(JobResult { outcome, created_tickets: created });
         }
