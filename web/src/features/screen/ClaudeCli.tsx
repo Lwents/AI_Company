@@ -178,7 +178,10 @@ export function ClaudeCli({ lines, busy, projectName }: { lines: Cli[]; busy: st
                         <span className="cli-star">✻</span> Claude Code {l.resume ? <span className="cli-dim">· tiếp tục phiên cũ</span> : null}
                       </div>
                       <div className="cli-dim">model: {l.model}</div>
-                      <div className="cli-dim">cwd: {l.cwd}</div>
+                      <div className="cli-dim cli-cwd" title={l.cwd}>
+                        cwd: <span className="full">{l.cwd}</span>
+                        <span className="short">…/{l.cwd.split("/").filter(Boolean).pop()}</span>
+                      </div>
                     </div>
                   </div>
                   <Prompt text={l.text} />
