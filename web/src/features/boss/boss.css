@@ -48,3 +48,15 @@
 @media (prefers-reduced-motion: reduce) {
   .boss-spin { animation: none; }
 }
+.taskbar .boss-power {
+  margin-left: 8px;
+  color: #ffb3bd;
+  border-color: #6a2a36;
+}
+.taskbar .boss-power:hover:not(:disabled) {
+  background: #6a2a36;
+  color: #fff;
+}
+@media (max-width: 760px) {
+  .taskbar .boss-power { margin-left: auto; }
+}

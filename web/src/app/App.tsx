@@ -70,7 +70,7 @@ export function App() {
       {guideOpen && <GuideModal onClose={() => setGuideOpen(false)} />}
       {pc !== "never" && (
         <ErrorBoundary label="Máy tính của Chủ tịch">
-          <BossPc open={pc === "open"} onOpen={() => setPc("open")} onClose={() => setPc("hidden")} />
+          <BossPc open={pc === "open"} onOpen={() => setPc("open")} onClose={() => setPc("hidden")} onShutdown={() => setPc("never")} />
         </ErrorBoundary>
       )}
       {watching && (

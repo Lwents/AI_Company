@@ -327,7 +327,14 @@ function Music({ onPlaying }: { onPlaying: (t: Track | null) => void }) {
 }
 
 /** The chairman's own computer: a browser on the server and a music player. Stays mounted while hidden so music keeps playing. */
-export function BossPc({ open, onOpen, onClose }: { open: boolean; onOpen: () => void; onClose: () => void }) {
+export function BossPc({ open, onOpen, onClose, onShutdown }: { open: boolean; onOpen: () => void; onClose: () => void; onShutdown: () => void }) {
+  const [stopping, setStopping] = useState(false);
+  /** Turns the computer off: the server's browser stops now (no waiting 15 minutes) and the music ends. */
+  const shutdown = async () => {
+    setStopping(true);
+    await api("DELETE", "/api/boss/browser").catch(() => {});
+    onShutdown();
+  };
   const [app, setApp] = useState<App>("browser");
   const [playing, setPlaying] = useState<Track | null>(null);
   const [time, setTime] = useState(() => new Date());
@@ -375,6 +382,9 @@ export function BossPc({ open, onOpen, onClose }: { open: boolean; onOpen: () =>
                     🎵 Nhạc{playing ? " ♪" : ""}
                   </button>
                   <span className="tb-clock">{time.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}</span>
+                  <button className="boss-power" onClick={shutdown} disabled={stopping} title="Tắt trình duyệt trên máy chủ ngay và dừng nhạc">
+                    {stopping ? "Đang tắt…" : "⏻ Tắt máy"}
+                  </button>
                 </div>
               </div>
             </div>
