@@ -1,0 +1,50 @@
+/* The chairman's computer: browser on the server + music. */
+.boss-pc[hidden] { display: none; }
+.boss-title { color: var(--amber); }
+.boss-app { flex: 1; min-width: 0; min-height: 0; display: flex; }
+.boss-app[hidden] { display: none; }
+.boss-browser { flex: 1; min-width: 0; }
+.boss-spin {
+  width: 10px;
+  height: 10px;
+  margin-left: 8px;
+  border: 2px solid #8a8fa8;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: boss-rot 0.8s linear infinite;
+}
+@keyframes boss-rot { to { transform: rotate(360deg); } }
+.boss-music {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  background: #15151f;
+  color: #d4d4d4;
+  overflow-y: auto;
+}
+.boss-music-bar { display: flex; gap: 6px; }
+.boss-music-bar input { flex: 1; min-width: 0; }
+.boss-player {
+  flex: 1;
+  min-height: 200px;
+  display: flex;
+  background: #000;
+  border: 1px solid #2c2c44;
+}
+.boss-player iframe { flex: 1; width: 100%; border: 0; }
+.boss-saved { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.boss-saved button { font-size: 12px; padding: 2px 8px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.boss-saved button.on { background: var(--amber); color: var(--line); }
+.boss-mini {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 49;
+  padding: 6px 12px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .boss-spin { animation: none; }
+}

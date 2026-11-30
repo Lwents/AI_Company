@@ -58,6 +58,7 @@ pub fn router(store: S) -> Router {
         .route("/api/maintainer/pty", get(maintainer_pty))
         .route("/api/maintainer/upload", post(maintainer_upload).layer(axum::extract::DefaultBodyLimit::max(20 * 1024 * 1024)))
         .route("/api/screen/{id}/input", post(screen_input))
+        .route("/api/boss/browser", get(boss_browser_status).post(boss_browser).delete(boss_browser_close))
         .route("/preview/{id}/{*path}", get(preview))
         .route("/preview/{id}/", get(preview_index))
         .route("/api/cases/{id}/reply", post(case_reply))
@@ -836,6 +837,22 @@ async fn chairman_chat(State(store): State<S>, Json(b): Json<ChatBody>) -> ApiRe
 async fn employee_screen(State(store): State<S>, Path(id): Path<String>) -> ApiResult {
     crate::screen::watch(&store, &id);
     Ok(Json(json!({ "events": crate::screen::history(&store, &id) })))
+}
+
+/// The chairman's own browser on the server: `{}` just shows the page (starting it if needed), or a command.
+async fn boss_browser(State(store): State<S>, Json(b): Json<Value>) -> ApiResult {
+    let cmd = if b.get("kind").is_some() { Some(crate::screen::check_command(&b).map_err(bad)?) } else { None };
+    let width = b.get("screen").and_then(Value::as_u64).map(|w| w.min(10_000) as u32);
+    crate::boss::act(&store, cmd, width).await.map(Json).map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, e))
+}
+
+async fn boss_browser_status() -> ApiResult {
+    Ok(Json(crate::boss::status().await))
+}
+
+async fn boss_browser_close() -> ApiResult {
+    crate::boss::close().await;
+    Ok(Json(json!({ "closed": true })))
 }
 
 /// The chairman drives an employee's browser (click / scroll / type / open a page).

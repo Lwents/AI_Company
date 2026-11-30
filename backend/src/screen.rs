@@ -158,8 +158,14 @@ pub async fn run_remote(store: &S, emp: &str, project: Option<&str>, m: &mut cra
     if cmds.is_empty() || !m.has("browser__browser_evaluate") {
         return;
     }
+    let did = apply_commands(m, &cmds).await;
+    show_after_remote(store, emp, project, m, dir, &did).await;
+}
+
+/// Plays remote-control commands (checked by `check_command`) in a browser; what was done, in words.
+pub async fn apply_commands(m: &mut crate::mcp::Session, cmds: &[Value]) -> Vec<String> {
     let mut did: Vec<String> = vec![];
-    for c in &cmds {
+    for c in cmds {
         let js = |f: String| json!({ "function": f });
         match c["kind"].as_str().unwrap_or_default() {
             "click" => {
@@ -182,7 +188,10 @@ pub async fn run_remote(store: &S, emp: &str, project: Option<&str>, m: &mut cra
                 let t = serde_json::to_string(c["text"].as_str().unwrap_or_default()).unwrap_or_default();
                 let f = format!(
                     "() => {{ const e = document.activeElement; const t = {t}; \
-                     if (e && 'value' in e) {{ const s = e.selectionStart ?? e.value.length; const en = e.selectionEnd ?? s; e.value = e.value.slice(0, s) + t + e.value.slice(en); \
+                     if (e && ('value' in e || e.isContentEditable) && document.execCommand('insertText', false, t)) return 'ok'; \
+                     if (e && 'value' in e) {{ const s = e.selectionStart ?? e.value.length; const en = e.selectionEnd ?? s; \
+                     const set = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), 'value')?.set; const v = e.value.slice(0, s) + t + e.value.slice(en); \
+                     if (set) set.call(e, v); else e.value = v; \
                      e.dispatchEvent(new Event('input', {{ bubbles: true }})); return 'ok'; }} \
                      if (e && e.isContentEditable) {{ document.execCommand('insertText', false, t); return 'ok'; }} return 'chưa chọn ô nhập'; }}"
                 );
@@ -206,6 +215,11 @@ pub async fn run_remote(store: &S, emp: &str, project: Option<&str>, m: &mut cra
             _ => {}
         }
     }
+    did
+}
+
+/// After the chairman drove an employee's browser: the new page on their screen, and a word to them.
+async fn show_after_remote(store: &S, emp: &str, project: Option<&str>, m: &mut crate::mcp::Session, dir: &Path, did: &[String]) {
     let shot = m.call("browser__browser_take_screenshot", &json!({ "type": "jpeg" })).await;
     if let Some(rel) = shot.text.split("path: '").nth(1).and_then(|s| s.split('\'').next()) {
         if let Ok(f) = crate::tools::safe_path(dir, &rel.replace("\\\\", "/").replace('\\', "/")) {

@@ -1,6 +1,7 @@
 mod agent;
 mod api;
 mod auth;
+mod boss;
 mod chat;
 mod cli_agent;
 mod config;

@@ -284,6 +284,28 @@ impl Session {
         s
     }
 
+    /// Starts one server of mcp.json by name, whatever its roles (e.g. the chairman's own browser).
+    pub async fn start_one(root: &Path, dir: &Path, name: &str) -> Result<Session, String> {
+        let cfg = load_config(root).remove(name).filter(|c| c.for_this_os()).ok_or_else(|| format!("Chưa cấu hình MCP {name} cho máy chủ này"))?;
+        let (conn, tools) = start_server(root, dir, &cfg).await?;
+        let mut s = Session { conns: HashMap::new(), tools: vec![], hints: vec![] };
+        for t in tools {
+            let tool = t.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
+            if tool.is_empty() || cfg.exclude.iter().any(|x| x == &tool) {
+                continue;
+            }
+            s.tools.push(McpTool {
+                name: format!("{}__{}", sanitize(name), sanitize(&tool)).chars().take(64).collect(),
+                server: name.to_string(),
+                tool,
+                description: String::new(),
+                schema: json!({ "type": "object", "properties": {} }),
+            });
+        }
+        s.conns.insert(name.to_string(), conn);
+        Ok(s)
+    }
+
     pub fn has(&self, model_name: &str) -> bool {
         self.tools.iter().any(|t| t.name == model_name)
     }

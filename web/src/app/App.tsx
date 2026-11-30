@@ -6,6 +6,7 @@ import { Office } from "@/features/office/Office";
 import { EmployeeDrawer } from "@/features/staff/EmployeeDrawer";
 import { GuideModal } from "@/features/guide/GuideModal";
 import { ScreenView } from "@/features/screen/ScreenView";
+import { BossPc } from "@/features/boss/BossPc";
 import { Header } from "./Header";
 import { ActivityTicker } from "./ActivityTicker";
 import { TABS } from "./tabs";
@@ -19,6 +20,8 @@ export function App() {
   // Phones show one thing at a time: the office or a panel (the "Văn phòng" tab only exists there).
   const [view, setView] = useState<"office" | "panel">("panel");
   const [guideOpen, setGuideOpen] = useState(false);
+  // The chairman's computer: mounted once opened, then only hidden, so music keeps playing.
+  const [pc, setPc] = useState<"never" | "open" | "hidden">("never");
 
   return (
     <div className="app">
@@ -26,7 +29,7 @@ export function App() {
       <main className={`view-${view}`}>
         <div className="left">
           <ErrorBoundary label="Văn phòng">
-            {state ? <Office onOpenGuide={() => setGuideOpen(true)} /> : <div className="office loading">Đang kết nối backend…</div>}
+            {state ? <Office onOpenGuide={() => setGuideOpen(true)} onOpenPc={() => setPc("open")} /> : <div className="office loading">Đang kết nối backend…</div>}
           </ErrorBoundary>
           <ErrorBoundary label="Thông tin nhân viên">
             <EmployeeDrawer />
@@ -65,6 +68,11 @@ export function App() {
         </aside>
       </main>
       {guideOpen && <GuideModal onClose={() => setGuideOpen(false)} />}
+      {pc !== "never" && (
+        <ErrorBoundary label="Máy tính của Chủ tịch">
+          <BossPc open={pc === "open"} onOpen={() => setPc("open")} onClose={() => setPc("hidden")} />
+        </ErrorBoundary>
+      )}
       {watching && (
         <ErrorBoundary label="Màn hình nhân viên">
           <ScreenView />

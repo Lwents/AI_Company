@@ -16,7 +16,7 @@ import "./office.css";
  * the frame loop runs on its own:  simulation (engine/) → pixel world (render/world)
  * → scaled to screen + crisp text (render/overlay).
  */
-export function Office({ onOpenGuide }: { onOpenGuide?: () => void }) {
+export function Office({ onOpenGuide, onOpenPc }: { onOpenGuide?: () => void; onOpenPc?: () => void }) {
   const { state, onLive, selectedEmployee, setSelectedEmployee, selectedProject, watching, setWatching } = useStore();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -231,7 +231,8 @@ export function Office({ onOpenGuide }: { onOpenGuide?: () => void }) {
           }
           const shelf = hitTestBookshelf(scene, wp);
           if (shelf) {
-            onOpenGuide?.();
+            if (shelf.kind === "pc") onOpenPc?.();
+            else onOpenGuide?.();
             return;
           }
           if (scene.playerLayout && !scene.frozen && !scene.resting) walkToPoint(scene, scene.playerLayout, wp);

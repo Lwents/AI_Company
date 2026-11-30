@@ -101,7 +101,7 @@ export function compose(ctx: CanvasRenderingContext2D, off: HTMLCanvasElement, s
       const shelf = hitTestBookshelf(scene, m);
       if (shelf) {
         const s = toScreen(scene, shelf.x + shelf.w + 10, shelf.y);
-        hoverCard(ctx, s.x, s.y, ["Tủ sách · Hướng dẫn", "Bấm để đọc hướng dẫn sử dụng"], fs);
+        hoverCard(ctx, s.x, s.y, shelf.kind === "pc" ? ["Máy tính của Chủ tịch", "Bấm để lướt web, nghe nhạc"] : ["Tủ sách · Hướng dẫn", "Bấm để đọc hướng dẫn sử dụng"], fs);
       }
     }
   }

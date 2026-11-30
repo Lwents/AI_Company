@@ -45,7 +45,8 @@ export interface Zone {
 
 export interface InteractiveBox {
   id: string;
-  kind: "guide";
+  /** "guide": opens the user guide; "pc": the chairman's own computer. */
+  kind: "guide" | "pc";
   label: string;
   /** Bounding box in world units. */
   x: number;
@@ -168,6 +169,17 @@ export function buildLayout(staff: Employee[]): Layout {
         y: w(7),
         w: w(32),
         h: w(18),
+        pinnedTag: true,
+      },
+      {
+        // The monitor on the chairman's desk.
+        id: "chairman-pc",
+        kind: "pc",
+        label: "Máy tính",
+        x: w(60),
+        y: w(44),
+        w: w(18),
+        h: w(14),
         pinnedTag: true,
       },
       {
