@@ -25,7 +25,7 @@ export function asCliLines(events: ScreenEvent[], model: string, cwd: string): L
     else if (e.app === "code") {
       const title = e.op === "read" ? "Read" : e.op === "edit" ? "Update" : "Write";
       out.push({ ...base, ts, kind: "tool", id, title, arg: e.path });
-      const n = e.content.split("\n").length;
+      const n = e.content.replace(/\n$/, "").split("\n").length;
       const msg = e.op === "read" ? `Read ${e.to && e.from ? e.to - e.from + 1 : n} lines` : e.op === "edit" ? `Updated ${e.path}` : `Wrote ${n} lines to ${e.path}`;
       out.push({ ...base, ts, kind: "out", id, ok: true, lines: [msg], more: 0 });
     } else if (e.app === "terminal") {
