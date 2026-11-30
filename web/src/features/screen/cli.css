@@ -1,0 +1,102 @@
+/* The employee's Claude CLI terminal. */
+.cli-win {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #1a1a1a;
+  color: #e6e6e6;
+  font-family: "Cascadia Code", "JetBrains Mono", Consolas, "Courier New", monospace;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.cli-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  background: #2b2b2b;
+  color: #a8a8a8;
+  font-size: 12px;
+  border-bottom: 1px solid #000;
+}
+.cli-lights { display: flex; gap: 6px; }
+.cli-lights i { width: 11px; height: 11px; border-radius: 50%; background: #ff5f57; display: block; }
+.cli-lights i:nth-child(2) { background: #febc2e; }
+.cli-lights i:nth-child(3) { background: #28c840; }
+.cli-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cli-dim { color: #8a8a8a; }
+.cli-star { color: #d97757; }
+.cli-start { margin: 6px 0 10px; }
+.cli-banner {
+  border: 1px solid #d97757;
+  border-radius: 6px;
+  padding: 6px 12px;
+  margin-bottom: 10px;
+  max-width: 640px;
+}
+.cli-prompt {
+  display: flex;
+  gap: 8px;
+  color: #bdbdbd;
+  background: #262626;
+  padding: 4px 8px;
+  border-radius: 4px;
+}
+.cli-caret { color: #8a8a8a; flex-shrink: 0; }
+.cli-more {
+  display: block;
+  margin-top: 2px;
+  background: none;
+  border: none;
+  box-shadow: none;
+  color: #8a8a8a;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+}
+.cli-row { display: flex; gap: 8px; margin-top: 8px; }
+.cli-dot { flex-shrink: 0; }
+.cli-dot.say { color: #e6e6e6; }
+.cli-dot.ok { color: #4eba65; }
+.cli-dot.err { color: #ff6b80; }
+.cli-dot.run { color: #8a8a8a; animation: cli-blink 1s steps(2) infinite; }
+@keyframes cli-blink { 50% { opacity: 0.2; } }
+.cli-arg { color: #bdbdbd; }
+.cli-text { color: #e6e6e6; }
+.cli-out { display: flex; gap: 8px; padding-left: 18px; color: #a8a8a8; }
+.cli-out.err { color: #ff6b80; }
+.cli-hook { flex-shrink: 0; color: #8a8a8a; }
+.cli-diff { margin: 2px 0 0; padding-left: 10px; border-left: 1px solid #333; }
+.cli-diff .del { background: rgba(255, 107, 128, 0.14); color: #ffb3bd; }
+.cli-diff .add { background: rgba(78, 186, 101, 0.14); color: #b4e6bf; }
+.cli-todo.completed { color: #8a8a8a; text-decoration: line-through; }
+.cli-todo.in_progress { color: #e6e6e6; font-weight: 600; }
+.cli-done { margin: 10px 0 4px; color: #8a8a8a; }
+.cli-done.err { color: #ff6b80; }
+.cli-spin { margin-top: 10px; color: #d97757; }
+.cli-input {
+  display: flex;
+  gap: 8px;
+  margin: 0 10px;
+  padding: 6px 10px;
+  border: 1px solid #555;
+  border-radius: 6px;
+}
+.cli-status {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 14px 6px;
+  font-size: 11px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cli-dot.run { animation: none; }
+}

@@ -7,14 +7,17 @@ import type { ScreenEvent } from "@/api/types";
 import { ChatPopup } from "@/features/office/Interact";
 import { VSCode } from "./VSCode";
 import { Browser } from "./Browser";
+import { ClaudeCli } from "./ClaudeCli";
 import "./screen.css";
+import "./cli.css";
 import "./vscode.css";
 import "./browser.css";
 
 type Code = Extract<ScreenEvent, { app: "code" }>;
 type Term = Extract<ScreenEvent, { app: "terminal" }>;
 type Web = Extract<ScreenEvent, { app: "browser" }>;
-type App = "code" | "browser";
+type Cli = Extract<ScreenEvent, { app: "cli" }>;
+type App = "code" | "browser" | "cli";
 
 /** Recent screen events of one employee: loaded once, then kept live. */
 function useScreen(empId: string) {
@@ -28,13 +31,13 @@ function useScreen(empId: string) {
       if (id !== empId) return;
       if (!alive) return;
       live.push(e);
-      setEvents((cur) => [...cur, e].slice(-60));
+      setEvents((cur) => [...cur, e].slice(-120));
     });
     api<{ events: ScreenEvent[] }>("GET", `/api/screen/${empId}`)
       .then((r) => {
         if (!alive) return;
         const seen = new Set(live.map((e) => e.ts));
-        setEvents([...r.events.filter((e) => !seen.has(e.ts)), ...live].slice(-60));
+        setEvents([...r.events.filter((e) => !seen.has(e.ts)), ...live].slice(-120));
       })
       .catch(() => {});
     // "Still watching": the server snaps the browser after each action only while someone looks.
@@ -124,8 +127,11 @@ function Desktop({ events, busy, empId, empName, projectId, projectName }: { eve
   const codes = events.filter((e): e is Code => e.app === "code");
   const terms = events.filter((e): e is Term => e.app === "terminal");
   const webs = events.filter((e): e is Web => e.app === "browser");
+  const clis = events.filter((e): e is Cli => e.app === "cli");
+  // Employees working in their Claude CLI: the screen shows that terminal instead of an editor.
+  const usesCli = clis.length > 0;
   const latest = [...events].reverse().find((e) => e.app !== "note");
-  const auto: App = latest?.app === "browser" ? "browser" : "code";
+  const auto: App = latest?.app === "browser" ? "browser" : usesCli ? "cli" : "code";
   const [pinned, setPinned] = useState<App | null>(null);
   const app = pinned ?? auto;
   const [now, setNow] = useState(() => new Date());
@@ -141,8 +147,10 @@ function Desktop({ events, busy, empId, empName, projectId, projectName }: { eve
           <div className="desk-idle">
             <div className="desk-logo">AI</div>
             <p>{busy ? `${empName}: ${busy}` : `Máy của ${empName} đang chờ việc.`}</p>
-            <p className="small">Màn hình sẽ hiện code, lệnh và trang web ngay khi {empName} bắt đầu thao tác.</p>
+            <p className="small">Màn hình sẽ hiện Claude CLI (hoặc code, lệnh, trang web) ngay khi {empName} bắt đầu thao tác.</p>
           </div>
+        ) : app === "cli" ? (
+          <ClaudeCli lines={clis} busy={busy} projectName={projectName} />
         ) : app === "code" ? (
           <VSCode codes={codes} terms={terms} projectId={projectId} projectName={projectName} />
         ) : (
@@ -151,12 +159,20 @@ function Desktop({ events, busy, empId, empName, projectId, projectName }: { eve
       </div>
       <div className="taskbar">
         <span className="tb-start">AI</span>
-        <button className={app === "code" ? "on" : ""} onClick={() => setPinned("code")} title="Trình soạn code + terminal">
-          {"</>"} Code
-        </button>
-        <button className={app === "browser" ? "on" : ""} onClick={() => setPinned("browser")} title="Trình duyệt">
-          🌐 Trình duyệt
-        </button>
+        {usesCli ? (
+          <button className={app === "cli" ? "on" : ""} onClick={() => setPinned("cli")} title="Claude CLI đang chạy">
+            {">_"} Claude CLI
+          </button>
+        ) : (
+          <button className={app === "code" ? "on" : ""} onClick={() => setPinned("code")} title="Trình soạn code + terminal">
+            {"</>"} Code
+          </button>
+        )}
+        {(!usesCli || webs.length > 0) && (
+          <button className={app === "browser" ? "on" : ""} onClick={() => setPinned("browser")} title="Trình duyệt">
+            🌐 Trình duyệt
+          </button>
+        )}
         <button className={pinned ? "" : "on"} onClick={() => setPinned(null)} title="Tự chuyển theo việc đang làm">
           ⟳ Tự động
         </button>

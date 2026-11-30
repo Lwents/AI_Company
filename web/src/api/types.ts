@@ -294,4 +294,21 @@ export type ScreenEvent = { ts: number; projectId?: string } & (
   | { app: "terminal"; command: string; output: string; ok: boolean }
   | { app: "browser"; action: string; url: string | null; title: string | null; image: string | null; full?: boolean }
   | { app: "note"; text: string }
+  | ({ app: "cli" } & CliLine)
 );
+
+/** One line of an employee's Claude CLI terminal. */
+export type CliLine =
+  | { kind: "start"; model: string; cwd: string; resume: boolean; text: string }
+  | { kind: "text"; text: string }
+  | {
+      kind: "tool";
+      /** Pairs the call with its "out" line. */
+      id?: string;
+      title: string;
+      arg: string;
+      diff?: { del: [string[], number]; add: [string[], number] };
+      todos?: { text: string; status: "pending" | "in_progress" | "completed" }[];
+    }
+  | { kind: "out"; id?: string; ok: boolean; lines: string[]; more: number }
+  | { kind: "done"; ok: boolean; text: string };

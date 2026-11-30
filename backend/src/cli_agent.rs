@@ -1021,6 +1021,8 @@ async fn turn(
     store.set_runtime(&emp.id, EmpStatus::Thinking, "Đang mở Claude CLI", Some(pid), tid);
     let mut child = cmd.spawn().map_err(|e| format!("Không chạy được Claude CLI: {e}"))?;
     let _pid = child.id().map(|id| PidFile::new(store, id));
+    // The employee's screen shows this CLI as it runs.
+    let mut screen = crate::screen::CliScreen::start(store, &emp.id, Some(pid), dir, model, prompt, resume);
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(prompt.as_bytes()).await;
         let _ = stdin.shutdown().await;
@@ -1047,6 +1049,7 @@ async fn turn(
         };
         let Ok(Some(line)) = line else { break };
         let Ok(ev) = serde_json::from_str::<Value>(&line) else { continue };
+        screen.event(store, &emp.id, p, &ev);
         match ev.get("type").and_then(Value::as_str) {
             Some("assistant") => {
                 for c in ev.pointer("/message/content").and_then(Value::as_array).cloned().unwrap_or_default() {
@@ -1055,7 +1058,6 @@ async fn turn(
                             let t = c.get("text").and_then(Value::as_str).unwrap_or("").trim().to_string();
                             if !t.is_empty() {
                                 store.log_activity(&emp.id, p, "llm", &t);
-                                crate::screen::note(store, &emp.id, p, &t);
                                 store.set_runtime(&emp.id, EmpStatus::Thinking, format!("Đang suy nghĩ · {model} (Claude CLI)"), p, tid);
                                 last_text = t;
                             }
@@ -1066,13 +1068,6 @@ async fn turn(
                             let l = label(dir, name, &input);
                             store.log_activity(&emp.id, p, "tool", &l);
                             store.set_runtime(&emp.id, EmpStatus::Working, short(&l, 120), p, tid);
-                            let fp = rel_path(dir, input.get("file_path").and_then(Value::as_str).unwrap_or(""));
-                            match name {
-                                "Write" => crate::screen::code(store, &emp.id, p, dir, &fp, "write", &input),
-                                "Edit" => crate::screen::code(store, &emp.id, p, dir, &fp, "edit", &json!({ "new_text": input.get("new_string") })),
-                                "Read" => crate::screen::code(store, &emp.id, p, dir, &fp, "read", &json!({ "start_line": input.get("offset") })),
-                                _ => {}
-                            }
                         }
                         _ => {}
                     }

@@ -395,6 +395,8 @@ async fn run(store: &S, emp: &Employee, pid: Option<&str>, dir: &Path, text: &st
         let _ = std::fs::remove_file(&marker);
         format!("Không chạy được Claude CLI: {e}")
     })?;
+    let model = std::env::var("AICO_CLAUDE_MODEL").unwrap_or_else(|_| emp.model.clone());
+    let mut screen = crate::screen::CliScreen::start(store, &emp.id, pid, dir, &model, text, session.is_some());
     let busy = store.data_dir.join("maintainer.busy");
     let _ = std::fs::write(&busy, child.id().unwrap_or(0).to_string());
     let stop = CancellationToken::new();
@@ -420,6 +422,7 @@ async fn run(store: &S, emp: &Employee, pid: Option<&str>, dir: &Path, text: &st
         };
         let Ok(Some(line)) = line else { break };
         let Ok(ev) = serde_json::from_str::<Value>(&line) else { continue };
+        screen.event(store, &emp.id, pid, &ev);
         if let Some(sid) = ev.get("session_id").and_then(Value::as_str) {
             if session.as_deref() != Some(sid) {
                 save_session(store, Some(sid));
@@ -433,7 +436,6 @@ async fn run(store: &S, emp: &Employee, pid: Option<&str>, dir: &Path, text: &st
                             let t = c.get("text").and_then(Value::as_str).unwrap_or("").trim().to_string();
                             if !t.is_empty() {
                                 say(&t);
-                                crate::screen::note(store, &emp.id, pid, &t);
                                 last_text = t;
                             }
                         }
@@ -441,7 +443,6 @@ async fn run(store: &S, emp: &Employee, pid: Option<&str>, dir: &Path, text: &st
                             let label = describe(c.get("name").and_then(Value::as_str).unwrap_or(""), c.get("input").unwrap_or(&Value::Null));
                             store.log_activity(&emp.id, pid, "tool", &label);
                             store.set_runtime(&emp.id, EmpStatus::Working, short(&label, 120), None, None);
-                            crate::screen::note(store, &emp.id, pid, &label);
                         }
                         _ => {}
                     }

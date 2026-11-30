@@ -6,7 +6,8 @@ use crate::types::ServerEvent;
 use serde_json::{json, Value};
 use std::path::Path;
 
-const KEEP: usize = 40;
+/// Events kept per employee: a Claude CLI run writes many short lines.
+const KEEP: usize = 80;
 const MAX_CODE: usize = 120_000;
 const MAX_OUTPUT: usize = 12_000;
 
@@ -233,6 +234,166 @@ pub async fn run_remote(store: &S, emp: &str, project: Option<&str>, m: &mut cra
     }
 }
 
+/// The employee's Claude CLI terminal, drawn from the CLI's own stream-json events: the task given,
+/// each reply, each tool call (with the edit as a diff) and a short view of what it returned.
+pub struct CliScreen {
+    dir: std::path::PathBuf,
+    calls: std::collections::HashMap<String, (String, Value)>,
+}
+
+const CLI_OUT_LINES: usize = 6;
+
+fn rel(dir: &Path, p: &str) -> String {
+    let d = dir.to_string_lossy().replace('\\', "/");
+    let p = p.replace('\\', "/");
+    p.strip_prefix(&format!("{d}/")).unwrap_or(&p).to_string()
+}
+
+fn one_line(s: &str, n: usize) -> String {
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if s.chars().count() > n { s.chars().take(n).collect::<String>() + "…" } else { s }
+}
+
+/// A few lines of a text, with how many were left out.
+fn some_lines(text: &str, n: usize) -> (Vec<String>, usize) {
+    let rows: Vec<&str> = text.lines().collect();
+    (rows.iter().take(n).map(|l| cut(l, 200).replace('\n', "")).collect(), rows.len().saturating_sub(n))
+}
+
+impl CliScreen {
+    /// A new CLI run: its banner and the task typed into it.
+    pub fn start(store: &S, emp: &str, project: Option<&str>, dir: &Path, model: &str, prompt: &str, resume: bool) -> Self {
+        push(
+            store,
+            emp,
+            project,
+            json!({ "app": "cli", "kind": "start", "model": model, "cwd": dir.to_string_lossy().replace('\\', "/"), "resume": resume, "text": cut(prompt.trim(), 1500) }),
+        );
+        CliScreen { dir: dir.to_path_buf(), calls: Default::default() }
+    }
+
+    fn line(&self, store: &S, emp: &str, project: Option<&str>, mut v: Value) {
+        v["app"] = json!("cli");
+        push(store, emp, project, v);
+    }
+
+    /// How a tool call is written in the CLI: `Read(src/app.js)`, `Bash(npm test)`, `company - submit_work (…)`.
+    fn call(&self, name: &str, input: &Value) -> (String, String) {
+        let s = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let path = || rel(&self.dir, &s("file_path"));
+        match name {
+            "Read" => ("Read".into(), path()),
+            "Write" => ("Write".into(), path()),
+            "Edit" | "MultiEdit" => ("Update".into(), path()),
+            "Bash" => ("Bash".into(), one_line(&s("command"), 200)),
+            "Glob" => ("Search".into(), format!("pattern: \"{}\"", s("pattern"))),
+            "Grep" => ("Search".into(), format!("pattern: \"{}\"", one_line(&s("pattern"), 80))),
+            "TodoWrite" => ("Update Todos".into(), String::new()),
+            "WebFetch" => ("Fetch".into(), one_line(&s("url"), 120)),
+            "Task" | "Agent" => ("Task".into(), one_line(&s("description"), 100)),
+            "Skill" => ("Skill".into(), s("skill")),
+            n => match n.strip_prefix("mcp__").and_then(|r| r.split_once("__")) {
+                Some((server, tool)) => {
+                    let args = input
+                        .as_object()
+                        .map(|o| o.iter().map(|(k, v)| format!("{k}: {}", one_line(&v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()), 60))).collect::<Vec<_>>().join(", "))
+                        .unwrap_or_default();
+                    (format!("{server} - {tool} (MCP)"), one_line(&args, 160))
+                }
+                None => (n.to_string(), String::new()),
+            },
+        }
+    }
+
+    /// Feeds one stream-json event of the CLI.
+    pub fn event(&mut self, store: &S, emp: &str, project: Option<&str>, ev: &Value) {
+        let content = || ev.pointer("/message/content").and_then(Value::as_array).cloned().unwrap_or_default();
+        match ev.get("type").and_then(Value::as_str) {
+            Some("assistant") => {
+                for c in content() {
+                    match c.get("type").and_then(Value::as_str) {
+                        Some("text") => {
+                            let t = c.get("text").and_then(Value::as_str).unwrap_or("").trim();
+                            if !t.is_empty() {
+                                self.line(store, emp, project, json!({ "kind": "text", "text": cut(t, 3000) }));
+                            }
+                        }
+                        Some("tool_use") => {
+                            let name = c.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+                            let input = c.get("input").cloned().unwrap_or(Value::Null);
+                            let (title, arg) = self.call(&name, &input);
+                            let mut v = json!({ "kind": "tool", "title": title, "arg": arg, "id": c.get("id") });
+                            let s = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("");
+                            match name.as_str() {
+                                "Edit" => v["diff"] = json!({ "del": some_lines(s("old_string"), 8), "add": some_lines(s("new_string"), 8) }),
+                                "TodoWrite" => {
+                                    v["todos"] = json!(input
+                                        .get("todos")
+                                        .and_then(Value::as_array)
+                                        .map(|a| a.iter().map(|t| json!({ "text": one_line(t.get("content").and_then(Value::as_str).unwrap_or(""), 120), "status": t.get("status") })).collect::<Vec<_>>())
+                                        .unwrap_or_default())
+                                }
+                                _ => {}
+                            }
+                            self.line(store, emp, project, v);
+                            if let Some(id) = c.get("id").and_then(Value::as_str) {
+                                self.calls.insert(id.to_string(), (name, input));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Some("user") => {
+                for c in content() {
+                    if c.get("type").and_then(Value::as_str) != Some("tool_result") {
+                        continue;
+                    }
+                    let out = match c.get("content") {
+                        Some(Value::String(s)) => s.clone(),
+                        Some(Value::Array(a)) => a
+                            .iter()
+                            .map(|x| if x.get("type").and_then(Value::as_str) == Some("image") { "[Ảnh chụp màn hình]" } else { x.get("text").and_then(Value::as_str).unwrap_or("") })
+                            .collect::<Vec<_>>()
+                            .join("\n"),
+                        _ => String::new(),
+                    };
+                    let ok = !c.get("is_error").and_then(Value::as_bool).unwrap_or(false);
+                    let id = c.get("tool_use_id").cloned().unwrap_or(Value::Null);
+                    let call = id.as_str().and_then(|id| self.calls.remove(id));
+                    let n = |t: &str| t.lines().count();
+                    let summary = match call.as_ref().map(|(n, i)| (n.as_str(), i)) {
+                        _ if !ok => None,
+                        Some(("Read", _)) => Some(format!("Read {} lines", n(&out))),
+                        Some(("Write", i)) => Some(format!("Wrote {} lines to {}", n(i.get("content").and_then(Value::as_str).unwrap_or("")), rel(&self.dir, i.get("file_path").and_then(Value::as_str).unwrap_or("")))),
+                        Some(("Edit" | "MultiEdit", i)) => Some(format!("Updated {}", rel(&self.dir, i.get("file_path").and_then(Value::as_str).unwrap_or("")))),
+                        Some(("TodoWrite", _)) => Some(String::new()),
+                        Some(("Glob", _)) => Some(format!("Found {} files", out.lines().filter(|l| !l.trim().is_empty()).count())),
+                        _ => None,
+                    };
+                    let mut v = match summary {
+                        Some(s) if s.is_empty() => continue,
+                        Some(s) => json!({ "kind": "out", "ok": true, "lines": [s], "more": 0 }),
+                        None => {
+                            let (lines, more) = some_lines(out.trim(), CLI_OUT_LINES);
+                            json!({ "kind": "out", "ok": ok, "lines": if lines.is_empty() { vec!["(No content)".to_string()] } else { lines }, "more": more })
+                        }
+                    };
+                    v["id"] = id;
+                    self.line(store, emp, project, v);
+                }
+            }
+            Some("result") => {
+                let secs = ev.get("duration_ms").and_then(Value::as_u64).unwrap_or(0) / 1000;
+                let turns = ev.get("num_turns").and_then(Value::as_u64).unwrap_or(0);
+                let ok = ev.get("subtype").and_then(Value::as_str) == Some("success") && !ev.get("is_error").and_then(Value::as_bool).unwrap_or(false);
+                self.line(store, emp, project, json!({ "kind": "done", "ok": ok, "text": format!("{}m {}s · {turns} lượt", secs / 60, secs % 60) }));
+            }
+            _ => {}
+        }
+    }
+}
+
 /// A thought / short note from the model between tool calls.
 pub fn note(store: &S, emp: &str, project: Option<&str>, text: &str) {
     let t = text.trim();
@@ -265,6 +426,19 @@ mod remote_tests {
 #[cfg(test)]
 mod tests {
     use super::lines_of;
+
+    #[test]
+    fn cli_calls_read_like_the_terminal() {
+        let sc = super::CliScreen { dir: "/w/p".into(), calls: Default::default() };
+        assert_eq!(sc.call("Read", &serde_json::json!({ "file_path": "/w/p/src/a.js" })), ("Read".into(), "src/a.js".into()));
+        assert_eq!(sc.call("Edit", &serde_json::json!({ "file_path": "/w/p/x.html" })).0, "Update");
+        assert_eq!(sc.call("Bash", &serde_json::json!({ "command": "npm   test
+" })), ("Bash".into(), "npm test".into()));
+        assert_eq!(sc.call("mcp__company__submit_work", &serde_json::json!({ "summary": "xong" })), ("company - submit_work (MCP)".into(), "summary: xong".into()));
+        assert_eq!(super::some_lines("a
+b
+c", 2), (vec!["a".to_string(), "b".to_string()], 1));
+    }
 
     #[test]
     fn finds_edited_lines() {
